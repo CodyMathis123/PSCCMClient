@@ -8,7 +8,7 @@ Builds the C# NuGet package for PSCCMClient.Core and can create GitHub releases 
 
 ### Triggers
 - **Push to branches** - Builds when C# code changes (`src/**`, `PSCCMClient.sln`)
-  - `main`, `master`, `feature/github-assets-publishing`
+  - `Release`, `Development`
 - **Manual dispatch** - Allows manual triggering with option to create GitHub release
 
 ### Workflow Steps
@@ -32,7 +32,7 @@ Builds the PowerShell module and can create GitHub releases with module assets.
 
 ### Triggers
 - **Push to branches** - Builds when PowerShell code changes (`Source/**`)
-  - `main`, `master`, `feature/github-assets-publishing`
+  - `Release`, `Development`
 - **Manual dispatch** - Allows manual triggering with option to create GitHub release
 
 ### Workflow Steps

@@ -1,0 +1,29 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [ Release, Development ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '8.0.x'
+    - name: Install Pester
+      shell: pwsh
+      run: Install-Module Pester -MinimumVersion 5.6 -MaximumVersion 5.99 -Force -SkipPublisherCheck
+    - name: Validate
+      shell: pwsh
+      run: ./scripts/validate.ps1

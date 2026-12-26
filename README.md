@@ -18,7 +18,9 @@ Get-CCMApplication -ApplicationName '7-Zip' -ComputerName Workstation1 | Invoke-
 
 ## C# Library
 
-The C# library provides a modern, strongly-typed API for interacting with MEMCM clients. It's designed to be used from .NET applications or as a foundation for PowerShell cmdlets.
+The C# library is the foundation for a planned C# binary version of this PowerShell module, and can also be used from .NET applications.
+
+> **Not ready for use.** Many methods do not match the PowerShell module yet. See [dev/PARITY.md](dev/PARITY.md) for the state of each function.
 
 ```csharp
 using PSCCMClient.Core;
