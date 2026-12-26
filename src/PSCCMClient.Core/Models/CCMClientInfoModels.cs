@@ -1,213 +1,61 @@
-using System.Collections.Generic;
 using System;
+using System.Collections.Generic;
+
 namespace PSCCMClient.Core.Models
 {
-    /// <summary>
-    /// Represents comprehensive client information from Configuration Manager
-    /// </summary>
+    /// <summary>Overview of a client. Parts that could not be read are null and have an entry in <see cref="Errors"/>.</summary>
     public class CCMClientInfo
     {
-        /// <summary>
-        /// Computer name
-        /// </summary>
         public string ComputerName { get; set; } = "";
+        public string? SiteCode { get; set; }
+        public string? CurrentManagementPoint { get; set; }
+        public string? CurrentSoftwareUpdatePoint { get; set; }
+        public CCMCacheInfo? Cache { get; set; }
+        public string? ClientDirectory { get; set; }
+        public string? DNSSuffix { get; set; }
+        public CCMGuidInfo? Guid { get; set; }
+        public string? ClientVersion { get; set; }
+        public CCMInventoryInfo? Heartbeat { get; set; }
+        public CCMInventoryInfo? HardwareInventory { get; set; }
+        public CCMInventoryInfo? SoftwareInventory { get; set; }
+        public CCMLoggingConfiguration? Logging { get; set; }
+        public bool? IsClientOnInternet { get; set; }
+        public bool? IsClientAlwaysOnInternet { get; set; }
 
-        /// <summary>
-        /// Site code the client is assigned to
-        /// </summary>
-        public string SiteCode { get; set; } = "";
-
-        /// <summary>
-        /// Current management point
-        /// </summary>
-        public string CurrentManagementPoint { get; set; } = "";
-
-        /// <summary>
-        /// Current software update point
-        /// </summary>
-        public string CurrentSoftwareUpdatePoint { get; set; } = "";
-
-        /// <summary>
-        /// Cache location
-        /// </summary>
-        public string CacheLocation { get; set; } = "";
-
-        /// <summary>
-        /// Cache size in MB
-        /// </summary>
-        public int CacheSize { get; set; }
-
-        /// <summary>
-        /// Client directory
-        /// </summary>
-        public string ClientDirectory { get; set; } = "";
-
-        /// <summary>
-        /// DNS suffix
-        /// </summary>
-        public string DNSSuffix { get; set; } = "";
-
-        /// <summary>
-        /// Client GUID
-        /// </summary>
-        public string GUID { get; set; } = "";
-
-        /// <summary>
-        /// Client GUID change date
-        /// </summary>
-        public DateTime? ClientGUIDChangeDate { get; set; }
-
-        /// <summary>
-        /// Previous GUID
-        /// </summary>
-        public string PreviousGUID { get; set; } = "";
-
-        /// <summary>
-        /// Client version
-        /// </summary>
-        public string ClientVersion { get; set; } = "";
-
-        /// <summary>
-        /// DDR last cycle started date
-        /// </summary>
-        public DateTime? DDRLastCycleStartedDate { get; set; }
-
-        /// <summary>
-        /// DDR last report date
-        /// </summary>
-        public DateTime? DDRLastReportDate { get; set; }
-
-        /// <summary>
-        /// Hardware inventory last cycle started date
-        /// </summary>
-        public DateTime? HINVLastCycleStartedDate { get; set; }
-
-        /// <summary>
-        /// Hardware inventory last report date
-        /// </summary>
-        public DateTime? HINVLastReportDate { get; set; }
-
-        /// <summary>
-        /// Software inventory last cycle started date
-        /// </summary>
-        public DateTime? SINVLastCycleStartedDate { get; set; }
-
-        /// <summary>
-        /// Software inventory last report date
-        /// </summary>
-        public DateTime? SINVLastReportDate { get; set; }
-
-        /// <summary>
-        /// Log directory
-        /// </summary>
-        public string LogDirectory { get; set; } = "";
-
-        /// <summary>
-        /// Log max size
-        /// </summary>
-        public int LogMaxSize { get; set; }
-
-        /// <summary>
-        /// Log max history
-        /// </summary>
-        public int LogMaxHistory { get; set; }
-
-        /// <summary>
-        /// Log level
-        /// </summary>
-        public int LogLevel { get; set; }
-
-        /// <summary>
-        /// Log enabled
-        /// </summary>
-        public bool LogEnabled { get; set; }
-
-        /// <summary>
-        /// Is client on internet
-        /// </summary>
-        public bool IsClientOnInternet { get; set; }
-
-        /// <summary>
-        /// Is client always on internet
-        /// </summary>
-        public bool IsClientAlwaysOnInternet { get; set; }
-
-        /// <summary>
-        /// The parts that could not be read, with the reason. Their properties hold default values.
-        /// </summary>
+        /// <summary>Why a part could not be read, by property name.</summary>
         public Dictionary<string, string> Errors { get; } = new Dictionary<string, string>();
     }
 
-    /// <summary>
-    /// Represents GUID information from Configuration Manager client
-    /// </summary>
     public class CCMGuidInfo
     {
-        /// <summary>
-        /// Client GUID
-        /// </summary>
-        public string GUID { get; set; } = "";
-
-        /// <summary>
-        /// Client GUID change date
-        /// </summary>
+        public string? GUID { get; set; }
         public DateTime? ClientGUIDChangeDate { get; set; }
-
-        /// <summary>
-        /// Previous GUID
-        /// </summary>
-        public string PreviousGUID { get; set; } = "";
+        public string? PreviousGUID { get; set; }
     }
 
-    /// <summary>
-    /// Represents inventory information from Configuration Manager client
-    /// </summary>
     public class CCMInventoryInfo
     {
-        /// <summary>
-        /// Last cycle started date
-        /// </summary>
         public DateTime? LastCycleStartedDate { get; set; }
-
-        /// <summary>
-        /// Last report date
-        /// </summary>
         public DateTime? LastReportDate { get; set; }
+        public long? LastMajorReportVersion { get; set; }
+        public long? LastMinorReportVersion { get; set; }
     }
 
-    /// <summary>
-    /// Represents logging configuration from Configuration Manager client
-    /// </summary>
-    public class CCMLoggingConfiguration
+    public enum CCMInventoryType { Hardware = 1, Software = 2, Heartbeat = 3 }
+
+    public class CCMExecStartup
     {
-        /// <summary>
-        /// Computer name where the configuration was retrieved from
-        /// </summary>
-        public string ComputerName { get; set; } = "";
+        public string? ServiceState { get; set; }
 
-        /// <summary>
-        /// Log directory
-        /// </summary>
-        public string LogDirectory { get; set; } = "";
+        /// <summary>Null when the service is not running.</summary>
+        public DateTime? StartupTime { get; set; }
+    }
 
-        /// <summary>
-        /// Log max size
-        /// </summary>
-        public int LogMaxSize { get; set; }
-
-        /// <summary>
-        /// Log max history
-        /// </summary>
-        public int LogMaxHistory { get; set; }
-
-        /// <summary>
-        /// Log level
-        /// </summary>
-        public int LogLevel { get; set; }
-
-        /// <summary>
-        /// Log enabled
-        /// </summary>
-        public bool LogEnabled { get; set; }
+    public class CCMProvisioningMode
+    {
+        /// <summary>The registry value as is, null when it does not exist.</summary>
+        public string? ProvisioningMode { get; set; }
+        public DateTime? ProvisioningEnabledTime { get; set; }
+        public long? ProvisioningMaxMinutes { get; set; }
     }
 }

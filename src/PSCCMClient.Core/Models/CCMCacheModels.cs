@@ -1,75 +1,28 @@
 using System;
+
 namespace PSCCMClient.Core.Models
 {
-    /// <summary>
-    /// Represents cache information from Configuration Manager client
-    /// </summary>
+    /// <summary>Cache settings (CacheConfig).</summary>
     public class CCMCacheInfo
     {
-        /// <summary>
-        /// Computer name where the cache info was retrieved from
-        /// </summary>
         public string ComputerName { get; set; } = "";
+        public string? Location { get; set; }
 
-        /// <summary>
-        /// Location of the cache directory
-        /// </summary>
-        public string Location { get; set; } = "";
-
-        /// <summary>
-        /// Size of the cache in MB
-        /// </summary>
-        public int Size { get; set; }
+        /// <summary>Size limit in MB.</summary>
+        public long? Size { get; set; }
     }
 
-    /// <summary>
-    /// Represents cached content in Configuration Manager client
-    /// </summary>
+    /// <summary>An item in the cache (CacheInfoEx).</summary>
     public class CCMCacheContent
     {
-        /// <summary>
-        /// Computer name where the cache content was retrieved from
-        /// </summary>
         public string ComputerName { get; set; } = "";
-
-        /// <summary>
-        /// Content identifier
-        /// </summary>
-        public string ContentId { get; set; } = "";
-
-        /// <summary>
-        /// Content version
-        /// </summary>
-        public string ContentVersion { get; set; } = "";
-
-        /// <summary>
-        /// Location of the cached content
-        /// </summary>
-        public string Location { get; set; } = "";
-
-        /// <summary>
-        /// Last time the content was referenced
-        /// </summary>
+        public string? ContentId { get; set; }
+        public string? ContentVersion { get; set; }
+        public string? Location { get; set; }
         public DateTime? LastReferenceTime { get; set; }
-
-        /// <summary>
-        /// Number of references to this content
-        /// </summary>
-        public int ReferenceCount { get; set; }
-
-        /// <summary>
-        /// Size of the cached content in bytes
-        /// </summary>
-        public long ContentSize { get; set; }
-
-        /// <summary>
-        /// Whether the content is complete
-        /// </summary>
-        public bool ContentComplete { get; set; }
-
-        /// <summary>
-        /// Cache element identifier
-        /// </summary>
-        public string CacheElementId { get; set; } = "";
+        public long? ReferenceCount { get; set; }
+        public long? ContentSize { get; set; }
+        public bool? ContentComplete { get; set; }
+        public string? CacheElementId { get; set; }
     }
 }

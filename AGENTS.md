@@ -7,7 +7,7 @@ The project is moving from a script module to a compiled one, in three layers:
 | Layer | Path | State |
 |---|---|---|
 | Script module, v0.3.2 | `Source/` | Shipping. The reference for what works against a ConfigMgr client. |
-| C# library | `src/PSCCMClient.Core` | Ported but not verified. See `dev/PARITY.md` for what is wrong. |
+| C# library | `src/PSCCMClient.Core` | Covers most functions, tested offline only. See `dev/PARITY.md`. |
 | C# binary PowerShell module that consumes the library | does not exist yet | The goal. |
 
 The library holds all ConfigMgr logic. Cmdlets, once they exist, only bind parameters, handle the
@@ -60,10 +60,15 @@ never plain `[Fact]`. The `live-validate` skill has the procedure.
   "did not throw and returned an object". Installs and registry writes do return a real code: check it.
 - `Microsoft.SMS.Client` is local COM only. For remote targets PowerShell runs code on the target and
   returns the result through a named pipe (`Invoke-CCMCommand`).
-- Every service supports credentials for remote targets. Go through the `CCMServiceBase` methods and pass `Target`
-  to `RegistryHelper`: they carry the credentials. Do not call `WMIHelper` queries or methods from a service.
-- The helpers throw on failure. `null` means "does not exist"; `RegistryHelper.SetValue` returns false only when the
-  value does not exist and `force` is off. For COM setters use `InvokeCOMMethod`: not throwing is success.
+- Services reach the client only through `ICCMConnection`, which carries the credentials. The helpers behind it
+  (`WMIHelper`, `RegistryHelper`, `COMHelper`, `RemoteCOMHelper`) are internal to `Connection/`.
+- One service per topic, one method per operation, synchronous. No interfaces per service and no async twins: tests fake
+  the connection instead.
+- Everything throws on failure. `null` or empty means "nothing there". Methods with a real return code go through
+  `CCMMethodException.ThrowIfFailed`.
+- Quote caller input in WQL with `Wql`. An empty filter list must never widen an action to everything.
+- Every service method has a test in `ServiceTests.cs` that checks namespace, query, method and arguments against the
+  PowerShell, and a read in `LiveTests.cs`.
 - `Core` targets `net8.0` and `net48` (Windows PowerShell 5.1). `net48` compiles as C# 8: no records,
   `init`, file-scoped namespaces or implicit usings.
 - Update the function's row in `dev/PARITY.md` in the same change. The `port-function` skill has the steps.

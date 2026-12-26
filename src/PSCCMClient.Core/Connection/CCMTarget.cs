@@ -1,13 +1,13 @@
 using System;
 using System.Security;
 
-namespace PSCCMClient.Core.Services.Infrastructure
+namespace PSCCMClient.Core.Connection
 {
     /// <summary>
     /// The computer an operation runs against, with the credentials to use for it.
     /// Passed as one object so that credentials cannot be left out by accident.
     /// </summary>
-    public sealed class CCMTarget
+    internal sealed class CCMTarget
     {
         /// <summary>Creates a target. Credentials apply to remote computers only: WMI rejects them locally.</summary>
         public CCMTarget(string? computerName = null, string? username = null, SecureString? password = null, string? domain = null)

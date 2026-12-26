@@ -1,306 +1,237 @@
-using System.Threading.Tasks;
 using System;
-using System.Security;
 using System.Collections.Generic;
-using System.Management;
+using System.Linq;
+using System.Xml;
+using PSCCMClient.Core.Connection;
 using PSCCMClient.Core.Models;
-using PSCCMClient.Core.Services.Infrastructure;
-using PSCCMClient.Core.Interfaces;
 
 namespace PSCCMClient.Core.Services
 {
-    /// <summary>
-    /// Service for managing Configuration Manager software updates
-    /// </summary>
-    public class CCMSoftwareUpdateService : CCMServiceBase, ICCMSoftwareUpdateService
+    /// <summary>Software updates, update groups and their client settings.</summary>
+    public sealed class CCMSoftwareUpdateService
     {
-        public CCMSoftwareUpdateService(string computerName) : base(computerName)
+        private static readonly string[] EvaluationStates =
         {
+            "None",
+            "Available",
+            "Submitted",
+            "Detecting",
+            "PreDownload",
+            "Downloading",
+            "WaitInstall",
+            "Installing",
+            "PendingSoftReboot",
+            "PendingHardReboot",
+            "WaitReboot",
+            "Verifying",
+            "InstallComplete",
+            "Error",
+            "WaitServiceWindow",
+            "WaitUserLogon",
+            "WaitUserLogoff",
+            "WaitJobUserLogon",
+            "WaitUserReconnect",
+            "PendingUserLogoff",
+            "PendingUpdate",
+            "WaitingRetry",
+            "WaitPresModeOff",
+            "WaitForOrchestration",
+        };
+
+        private static readonly string[] ComplianceStates =
+        {
+            "NotPresent",
+            "Present",
+            "PresenceUnknown/NotApplicable",
+            "EvaluationError",
+            "NotEvaluated",
+            "NotUpdated",
+            "NotConfigured",
+        };
+
+        private static readonly string[] SuppressReboot =
+        {
+            "Not Suppressed",
+            "Workstations Suppressed",
+            "Servers Suppressed",
+            "Workstations and Servers Suppressed",
+        };
+
+        private readonly ICCMConnection _connection;
+
+        public CCMSoftwareUpdateService(ICCMConnection connection) => _connection = connection;
+
+        /// <summary>Gets missing updates.</summary>
+        /// <param name="includeDefinitions">Includes antimalware definition updates.</param>
+        public IReadOnlyList<CCMSoftwareUpdate> GetSoftwareUpdates(bool includeDefinitions = false)
+        {
+            var filter = includeDefinitions
+                ? "ComplianceState = 0"
+                : "NOT (Name LIKE '%Definition%' OR Name LIKE 'Security Intelligence Update%') AND ComplianceState = 0";
+            return _connection.Query(CCMNamespaces.ClientSdk, "SELECT * FROM CCM_SoftwareUpdate WHERE " + filter).Select(MapUpdate).ToList();
         }
 
         /// <summary>
-        /// Creates a new CCMSoftwareUpdateService with credential support
+        /// Starts installing missing updates, all of them or those with the given article IDs. Returns the updates that
+        /// were passed to the client; an empty list means that there was nothing to install.
         /// </summary>
-        /// <param name="computerName">Computer name to connect to</param>
-        /// <param name="username">Username for authentication</param>
-        /// <param name="password">Password for authentication</param>
-        /// <param name="domain">Domain for authentication (optional)</param>
-        public CCMSoftwareUpdateService(string computerName, string username, SecureString password, string? domain = null) 
-            : base(computerName, username, password, domain)
+        public IReadOnlyList<CCMSoftwareUpdate> InstallUpdates(IEnumerable<string>? articleIds = null)
         {
-        }
-
-        /// <summary>
-        /// Gets available software updates
-        /// </summary>
-        /// <param name="includeDefs">Include definition updates</param>
-        /// <returns>List of software updates</returns>
-        public async Task<List<CCMSoftwareUpdate>> GetSoftwareUpdatesAsync(bool includeDefs = false)
-        {
-            return await Task.Run(() => GetSoftwareUpdates(includeDefs));
-        }
-
-        /// <summary>
-        /// Gets available software updates (synchronous)
-        /// </summary>
-        /// <param name="includeDefs">Include definition updates</param>
-        /// <returns>List of software updates</returns>
-        public List<CCMSoftwareUpdate> GetSoftwareUpdates(bool includeDefs = false)
-        {
-            var updates = new List<CCMSoftwareUpdate>();
-
-            var filter = includeDefs
-                ? "ComplianceState=0"
-                : "NOT (Name LIKE '%Definition%' OR Name Like 'Security Intelligence Update%') and ComplianceState=0";
-
-            try
+            var ids = articleIds?.ToList();
+            if (ids != null && ids.Count == 0)
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                using var results = QueryWMIObjects(namespacePath, $"SELECT * FROM CCM_SoftwareUpdate WHERE {filter}");
-
-                foreach (ManagementObject obj in results)
-                {
-                    updates.Add(new CCMSoftwareUpdate
-                    {
-                        ComputerName = ActualComputerName,
-                        ArticleID = obj["ArticleID"]?.ToString() ?? "",
-                        BulletinID = obj["BulletinID"]?.ToString() ?? "",
-                        ComplianceState = GetComplianceState(obj["ComplianceState"]),
-                        ContentSize = Convert.ToInt64(obj["ContentSize"] ?? 0),
-                        Deadline = ConvertWmiDateTime(obj["Deadline"]),
-                        Description = obj["Description"]?.ToString() ?? "",
-                        ErrorCode = Convert.ToInt32(obj["ErrorCode"] ?? 0),
-                        EvaluationState = GetEvaluationState(obj["EvaluationState"]),
-                        ExclusiveUpdate = Convert.ToBoolean(obj["ExclusiveUpdate"] ?? false),
-                        FullName = obj["FullName"]?.ToString() ?? "",
-                        IsUpgrade = Convert.ToBoolean(obj["IsUpgrade"] ?? false),
-                        MaxExecutionTime = Convert.ToInt32(obj["MaxExecutionTime"] ?? 0),
-                        Name = obj["Name"]?.ToString() ?? "",
-                        NextUserScheduledTime = ConvertWmiDateTime(obj["NextUserScheduledTime"]),
-                        NotifyUser = Convert.ToBoolean(obj["NotifyUser"] ?? false),
-                        OverrideServiceWindows = Convert.ToBoolean(obj["OverrideServiceWindows"] ?? false),
-                        PercentComplete = Convert.ToInt32(obj["PercentComplete"] ?? 0),
-                        Publisher = obj["Publisher"]?.ToString() ?? "",
-                        RebootOutsideServiceWindows = Convert.ToBoolean(obj["RebootOutsideServiceWindows"] ?? false),
-                        RestartDeadline = ConvertWmiDateTime(obj["RestartDeadline"]),
-                        StartTime = ConvertWmiDateTime(obj["StartTime"]),
-                        UpdateID = obj["UpdateID"]?.ToString() ?? "",
-                        URL = obj["URL"]?.ToString() ?? "",
-                        UserUIExperience = Convert.ToBoolean(obj["UserUIExperience"] ?? false)
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve software updates", ex);
+                // Do not let an empty selection mean "everything"
+                return Array.Empty<CCMSoftwareUpdate>();
             }
 
-            return updates;
-        }
-
-        /// <summary>
-        /// Gets software update groups
-        /// </summary>
-        /// <returns>List of software update groups</returns>
-        public async Task<List<CCMSoftwareUpdateGroup>> GetSoftwareUpdateGroupsAsync()
-        {
-            return await Task.Run(() => GetSoftwareUpdateGroups());
-        }
-
-        /// <summary>
-        /// Gets software update groups (synchronous)
-        /// </summary>
-        /// <returns>List of software update groups</returns>
-        public List<CCMSoftwareUpdateGroup> GetSoftwareUpdateGroups()
-        {
-            var groups = new List<CCMSoftwareUpdateGroup>();
-
-            try
+            var query = "SELECT * FROM CCM_SoftwareUpdate WHERE ComplianceState = 0";
+            if (ids != null)
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_UpdateStore");
-
-                foreach (ManagementObject obj in results)
-                {
-                    groups.Add(new CCMSoftwareUpdateGroup
-                    {
-                        ComputerName = ActualComputerName,
-                        GroupName = obj["Name"]?.ToString() ?? "",
-                        Description = obj["Description"]?.ToString() ?? "",
-                        UpdateCount = Convert.ToInt32(obj["UpdateCount"] ?? 0)
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve software update groups", ex);
+                query += $" AND ({string.Join(" OR ", ids.Select(id => "ArticleID = " + Wql.Quote(id)))})";
             }
 
-            return groups;
-        }
-
-        /// <summary>
-        /// Gets software update settings
-        /// </summary>
-        /// <returns>Software update settings</returns>
-        public async Task<CCMSoftwareUpdateSettings?> GetSoftwareUpdateSettingsAsync()
-        {
-            return await Task.Run(() => GetSoftwareUpdateSettings());
-        }
-
-        /// <summary>
-        /// Gets software update settings (synchronous)
-        /// </summary>
-        /// <returns>Software update settings</returns>
-        public CCMSoftwareUpdateSettings? GetSoftwareUpdateSettings()
-        {
-            try
+            var updates = _connection.Query(CCMNamespaces.ClientSdk, query);
+            if (updates.Count > 0)
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\Policy\\Machine\\ActualConfig");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_SoftwareUpdatesClientConfig");
-
-                foreach (ManagementObject obj in results)
-                {
-                    return new CCMSoftwareUpdateSettings
-                    {
-                        ComputerName = ActualComputerName,
-                        ComponentName = obj["ComponentName"]?.ToString() ?? "",
-                        Enabled = Convert.ToBoolean(obj["Enabled"] ?? false),
-                        WUfBEnabled = Convert.ToBoolean(obj["WUfBEnabled"] ?? false),
-                        EnableThirdPartyUpdates = Convert.ToBoolean(obj["EnableThirdPartyUpdates"] ?? false),
-                        EnableExpressUpdates = Convert.ToBoolean(obj["EnableExpressUpdates"] ?? false),
-                        ServiceWindowManagement = Convert.ToBoolean(obj["ServiceWindowManagement"] ?? false),
-                        ReminderInterval = Convert.ToInt32(obj["ReminderInterval"] ?? 0),
-                        DayReminderInterval = Convert.ToInt32(obj["DayReminderInterval"] ?? 0),
-                        HourReminderInterval = Convert.ToInt32(obj["HourReminderInterval"] ?? 0),
-                        AssignmentBatchingTimeout = Convert.ToInt32(obj["AssignmentBatchingTimeout"] ?? 0),
-                        BrandingSubTitle = obj["BrandingSubTitle"]?.ToString() ?? "",
-                        BrandingTitle = obj["BrandingTitle"]?.ToString() ?? "",
-                        ContentDownloadTimeout = Convert.ToInt32(obj["ContentDownloadTimeout"] ?? 0),
-                        ContentLocationTimeout = Convert.ToInt32(obj["ContentLocationTimeout"] ?? 0),
-                        DynamicUpdateOption = Convert.ToInt32(obj["DynamicUpdateOption"] ?? 0),
-                        ExpressUpdatesPort = Convert.ToInt32(obj["ExpressUpdatesPort"] ?? 0),
-                        ExpressVersion = Convert.ToInt32(obj["ExpressVersion"] ?? 0),
-                        GroupPolicyNotificationTimeout = Convert.ToInt32(obj["GroupPolicyNotificationTimeout"] ?? 0),
-                        MaxScanRetryCount = Convert.ToInt32(obj["MaxScanRetryCount"] ?? 0),
-                        NEOPriorityOption = Convert.ToInt32(obj["NEOPriorityOption"] ?? 0),
-                        PerDPInactivityTimeout = Convert.ToInt32(obj["PerDPInactivityTimeout"] ?? 0),
-                        ScanRetryDelay = Convert.ToInt32(obj["ScanRetryDelay"] ?? 0),
-                        SiteSettingsKey = Convert.ToInt32(obj["SiteSettingsKey"] ?? 0),
-                        TotalInactivityTimeout = Convert.ToInt32(obj["TotalInactivityTimeout"] ?? 0),
-                        UserJobPerDPInactivityTimeout = Convert.ToInt32(obj["UserJobPerDPInactivityTimeout"] ?? 0),
-                        UserJobTotalInactivityTimeout = Convert.ToInt32(obj["UserJobTotalInactivityTimeout"] ?? 0),
-                        WSUSLocationTimeout = Convert.ToInt32(obj["WSUSLocationTimeout"] ?? 0),
-                        Reserved1 = obj["Reserved1"]?.ToString() ?? "",
-                        Reserved2 = obj["Reserved2"]?.ToString() ?? "",
-                        Reserved3 = obj["Reserved3"]?.ToString() ?? "",
-                        // Legacy properties for compatibility
-                        WSUSLocationServer = obj["WSUSLocationServer"]?.ToString() ?? "",
-                        WSUSLocationServerPort = Convert.ToInt32(obj["WSUSLocationServerPort"] ?? 0),
-                        WSUSStatusServer = obj["WSUSStatusServer"]?.ToString() ?? "",
-                        WSUSStatusServerPort = Convert.ToInt32(obj["WSUSStatusServerPort"] ?? 0),
-                        GroupPolicyRefreshDelay = Convert.ToInt32(obj["GroupPolicyRefreshDelay"] ?? 0),
-                        ScanSuppression = Convert.ToBoolean(obj["ScanSuppression"] ?? false),
-                        ComplianceEvaluationSchedule = obj["ComplianceEvaluationSchedule"]?.ToString() ?? "",
-                        ScheduledInstallationDay = Convert.ToInt32(obj["ScheduledInstallationDay"] ?? 0),
-                        ScheduledInstallationTime = Convert.ToInt32(obj["ScheduledInstallationTime"] ?? 0)
-                    };
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve software update settings", ex);
+                var result = _connection.InvokeMethod(CCMNamespaces.ClientSdk, "CCM_SoftwareUpdatesManager", "InstallUpdates",
+                    new Dictionary<string, object?> { ["CCMUpdates"] = updates });
+                CCMMethodException.ThrowIfFailed("CCM_SoftwareUpdatesManager.InstallUpdates", result);
             }
 
-            return null;
+            return updates.Select(MapUpdate).ToList();
         }
 
-        /// <summary>
-        /// Invokes software update installation
-        /// </summary>
-        /// <param name="updateID">Update ID to install</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> InvokeSoftwareUpdateAsync(string updateID)
+        /// <summary>Gets deployed update groups that match any of the given values exactly, or all without filters.</summary>
+        public IReadOnlyList<CCMSoftwareUpdateGroup> GetSoftwareUpdateGroups(IEnumerable<string>? assignmentNames = null, IEnumerable<string>? assignmentIds = null) =>
+            _connection.Query(CCMNamespaces.ActualConfig,
+                    "SELECT * FROM CCM_UpdateCIAssignment" + Wql.WhereAny(("AssignmentName", assignmentNames), ("AssignmentID", assignmentIds)))
+                .Select(MapGroup)
+                .ToList();
+
+        /// <summary>Gets the client settings. Normally one, empty when the client has none.</summary>
+        public IReadOnlyList<CCMSoftwareUpdateSettings> GetSoftwareUpdateSettings() =>
+            _connection.Query(CCMNamespaces.ActualConfig, "SELECT * FROM CCM_SoftwareUpdatesClientConfig").Select(MapSettings).ToList();
+
+        private CCMSoftwareUpdate MapUpdate(CCMInstance source) => new CCMSoftwareUpdate
         {
-            return await Task.Run(() => InvokeSoftwareUpdate(updateID));
-        }
+            ComputerName = _connection.ComputerName,
+            ArticleID = source.GetString("ArticleID"),
+            BulletinID = source.GetString("BulletinID"),
+            ContentSize = source.GetInteger("ContentSize"),
+            Deadline = source.GetDate("Deadline"),
+            Description = source.GetString("Description"),
+            ErrorCode = source.GetInteger("ErrorCode"),
+            ExclusiveUpdate = source.GetBoolean("ExclusiveUpdate"),
+            FullName = source.GetString("FullName"),
+            IsUpgrade = source.GetBoolean("IsUpgrade"),
+            MaxExecutionTime = source.GetInteger("MaxExecutionTime"),
+            Name = source.GetString("Name"),
+            NextUserScheduledTime = source.GetDate("NextUserScheduledTime"),
+            NotifyUser = source.GetBoolean("NotifyUser"),
+            OverrideServiceWindows = source.GetBoolean("OverrideServiceWindows"),
+            PercentComplete = source.GetInteger("PercentComplete"),
+            Publisher = source.GetString("Publisher"),
+            RebootOutsideServiceWindows = source.GetBoolean("RebootOutsideServiceWindows"),
+            RestartDeadline = source.GetDate("RestartDeadline"),
+            StartTime = source.GetDate("StartTime"),
+            UpdateID = source.GetString("UpdateID"),
+            URL = source.GetString("URL"),
+            UserUIExperience = source.GetBoolean("UserUIExperience"),
+            ComplianceState = CCMStates.Describe(source.GetInteger("ComplianceState"), ComplianceStates),
+            EvaluationState = CCMStates.Describe(source.GetInteger("EvaluationState"), EvaluationStates)
+        };
 
-        /// <summary>
-        /// Invokes software update installation (synchronous)
-        /// </summary>
-        /// <param name="updateID">Update ID to install</param>
-        /// <returns>True if successful</returns>
-        public bool InvokeSoftwareUpdate(string updateID)
+        private CCMSoftwareUpdateGroup MapGroup(CCMInstance source)
         {
-            try
+            var compliance = _connection.Query(CCMNamespaces.UpdatesDeployment,
+                "SELECT IsCompliant FROM CCM_AssignmentCompliance WHERE AssignmentID = " + Wql.Quote(source.GetString("AssignmentID") ?? ""));
+            var reserved = source.GetString("Reserved1") is string xml && xml.Length > 0 ? ParseXml(xml)["SUMReserved"] : null;
+            return new CCMSoftwareUpdateGroup
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                using var results = QueryWMIObjects(namespacePath, $"SELECT * FROM CCM_SoftwareUpdate WHERE UpdateID = '{updateID}'");
-
-                foreach (ManagementObject obj in results)
-                {
-                    var inParams = obj.GetMethodParameters("Install");
-                    var outParams = obj.InvokeMethod("Install", inParams, null);
-                    return WMIHelper.IsMethodCallSuccessful(outParams);
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException($"invoke software update '{updateID}'", ex);
-            }
-
-            return false;
-        }
-
-        private static string GetEvaluationState(object? stateValue)
-        {
-            if (stateValue == null) return "Unknown";
-
-            return Convert.ToInt32(stateValue) switch
-            {
-                23 => "WaitForOrchestration",
-                22 => "WaitPresModeOff",
-                21 => "WaitingRetry",
-                20 => "PendingUpdate",
-                19 => "PendingUserLogoff",
-                18 => "WaitUserReconnect",
-                17 => "WaitJobUserLogon",
-                16 => "WaitUserLogoff",
-                15 => "WaitUserLogon",
-                14 => "WaitServiceWindow",
-                13 => "Error",
-                12 => "InstallComplete",
-                11 => "Verifying",
-                10 => "WaitReboot",
-                9 => "PendingHardReboot",
-                8 => "PendingSoftReboot",
-                7 => "Installing",
-                6 => "WaitInstall",
-                5 => "Downloading",
-                4 => "PreDownload",
-                3 => "Detecting",
-                2 => "Submitted",
-                1 => "Available",
-                0 => "None",
-                _ => "Unknown"
+                ComputerName = _connection.ComputerName,
+                AssignmentName = source.GetString("AssignmentName"),
+                StartTime = source.GetDate("StartTime"),
+                EnforcementDeadline = source.GetDate("EnforcementDeadline"),
+                UseGMTTimes = source.Get("UseGMTTimes"),
+                NotifyUser = source.Get("NotifyUser"),
+                OverrideServiceWindows = source.Get("OverrideServiceWindows"),
+                RebootOutsideOfServiceWindows = source.Get("RebootOutsideOfServiceWindows"),
+                WoLEnabled = source.Get("WoLEnabled"),
+                AssignmentAction = source.Get("AssignmentAction"),
+                AssignmentFlags = source.Get("AssignmentFlags"),
+                AssignmentID = source.GetString("AssignmentID"),
+                ConfigurationFlags = source.Get("ConfigurationFlags"),
+                DesiredConfigType = source.Get("DesiredConfigType"),
+                DisableMomAlerts = source.Get("DisableMomAlerts"),
+                DPLocality = source.Get("DPLocality"),
+                ExpirationTime = source.GetDate("ExpirationTime"),
+                LogComplianceToWinEvent = source.Get("LogComplianceToWinEvent"),
+                NonComplianceCriticality = source.Get("NonComplianceCriticality"),
+                PersistOnWriteFilterDevices = source.Get("PersistOnWriteFilterDevices"),
+                RaiseMomAlertsOnFailure = source.Get("RaiseMomAlertsOnFailure"),
+                SendDetailedNonComplianceStatus = source.Get("SendDetailedNonComplianceStatus"),
+                SettingTypes = source.Get("SettingTypes"),
+                SoftDeadlineEnabled = source.Get("SoftDeadlineEnabled"),
+                StateMessagePriority = source.Get("StateMessagePriority"),
+                UpdateDeadline = source.GetDate("UpdateDeadline"),
+                UseSiteEvaluation = source.Get("UseSiteEvaluation"),
+                Reserved2 = source.Get("Reserved2"),
+                Reserved3 = source.Get("Reserved3"),
+                Reserved4 = source.Get("Reserved4"),
+                UserUIExperience = reserved?["UserUIExperience"]?.InnerText,
+                StateMessageVerbosity = reserved?["StateMessageVerbosity"]?.InnerText,
+                LimitStateMessageVerbosity = reserved?["LimitStateMessageVerbosity"]?.InnerText,
+                UseBranchCache = reserved?["UseBranchCache"]?.InnerText,
+                RequirePostRebootFullScan = reserved?["RequirePostRebootFullScan"]?.InnerText,
+                AssignmentCompliance = compliance.FirstOrDefault()?.GetBoolean("IsCompliant"),
+                SuppressReboot = CCMStates.Describe(source.GetInteger("SuppressReboot"), SuppressReboot),
+                AssignedCIs = (source.GetStrings("AssignedCIs") ?? Array.Empty<string>())
+                    .Select(ci => ParseXml(ci)["CI"] ?? throw new XmlException("AssignedCIs entry without a CI element."))
+                    .ToList()
             };
         }
 
-        private static string GetComplianceState(object? stateValue)
+        private CCMSoftwareUpdateSettings MapSettings(CCMInstance source) => new CCMSoftwareUpdateSettings
         {
-            if (stateValue == null) return "Unknown";
+            ComputerName = _connection.ComputerName,
+            ComponentName = source.GetString("ComponentName"),
+            Enabled = source.Get("Enabled"),
+            WUfBEnabled = source.Get("WUfBEnabled"),
+            EnableThirdPartyUpdates = source.Get("EnableThirdPartyUpdates"),
+            EnableExpressUpdates = source.Get("EnableExpressUpdates"),
+            ServiceWindowManagement = source.Get("ServiceWindowManagement"),
+            ReminderInterval = source.Get("ReminderInterval"),
+            DayReminderInterval = source.Get("DayReminderInterval"),
+            HourReminderInterval = source.Get("HourReminderInterval"),
+            AssignmentBatchingTimeout = source.Get("AssignmentBatchingTimeout"),
+            BrandingSubTitle = source.GetString("BrandingSubTitle"),
+            BrandingTitle = source.GetString("BrandingTitle"),
+            ContentDownloadTimeout = source.Get("ContentDownloadTimeout"),
+            ContentLocationTimeout = source.Get("ContentLocationTimeout"),
+            DynamicUpdateOption = source.Get("DynamicUpdateOption"),
+            ExpressUpdatesPort = source.Get("ExpressUpdatesPort"),
+            ExpressVersion = source.Get("ExpressVersion"),
+            GroupPolicyNotificationTimeout = source.Get("GroupPolicyNotificationTimeout"),
+            MaxScanRetryCount = source.Get("MaxScanRetryCount"),
+            NEOPriorityOption = source.Get("NEOPriorityOption"),
+            PerDPInactivityTimeout = source.Get("PerDPInactivityTimeout"),
+            ScanRetryDelay = source.Get("ScanRetryDelay"),
+            SiteSettingsKey = source.Get("SiteSettingsKey"),
+            TotalInactivityTimeout = source.Get("TotalInactivityTimeout"),
+            UserJobPerDPInactivityTimeout = source.Get("UserJobPerDPInactivityTimeout"),
+            UserJobTotalInactivityTimeout = source.Get("UserJobTotalInactivityTimeout"),
+            WSUSLocationTimeout = source.Get("WSUSLocationTimeout"),
+            Reserved1 = source.Get("Reserved1"),
+            Reserved2 = source.Get("Reserved2"),
+            Reserved3 = source.Get("Reserved3")
+        };
 
-            return Convert.ToInt32(stateValue) switch
-            {
-                0 => "NotPresent",
-                1 => "Present",
-                2 => "PresenceUnknown/NotApplicable",
-                3 => "EvaluationError",
-                4 => "NotEvaluated",
-                5 => "NotUpdated",
-                6 => "NotConfigured",
-                _ => "Unknown"
-            };
+        private static XmlDocument ParseXml(string xml)
+        {
+            // No resolver: the text comes from another machine and must not load external entities
+            var document = new XmlDocument { XmlResolver = null };
+            document.LoadXml(xml);
+            return document;
         }
     }
 }

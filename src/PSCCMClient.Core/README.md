@@ -1,222 +1,64 @@
-# PSCCMClient.Core - C# Configuration Manager Client Library
+# PSCCMClient.Core
 
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
-[![.NET Version](https://img.shields.io/badge/.NET-8.0-blue.svg)]()
-[![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)]()
+C# library for managing the ConfigMgr client on this or another Windows computer. It is the base for a binary version
+of the PSCCMClient PowerShell module.
 
-A comprehensive C# library providing **complete feature parity** with the PSCCMClient PowerShell module. This library offers modern, strongly-typed access to all Microsoft Endpoint Configuration Manager (MEMCM) client functionality using async/await patterns and full IntelliSense support.
+> **Not checked against a real ConfigMgr client yet.** [dev/PARITY.md](https://github.com/CodyMathis123/PSCCMClient/blob/Release/dev/PARITY.md)
+> has the state of each function.
 
-## 🚀 Key Features
+Targets .NET 8 and .NET Framework 4.8. Changing a client, and most reads, need administrator rights on it.
 
-- **Complete Feature Parity**: All 60+ PowerShell functions available in C#
-- **Modern Async/Await**: Full asynchronous programming support
-- **Strongly Typed**: Rich models with IntelliSense support
-- **Comprehensive Coverage**: Applications, Packages, Baselines, Cache, Updates, Task Sequences, and more
-- **Dual Patterns**: Both async and synchronous method variants
-- **Error Handling**: Detailed exception handling with meaningful messages
-
-## 📦 What's Included
-
-### Core Services
-- **CCMApplicationService** - Application management (Get/Install/Uninstall)
-- **CCMPackageService** - Package management (Get/Invoke) 
-- **CCMBaselineService** - Configuration baselines (Get/Invoke)
-- **CCMCacheService** - Cache management (Get/Set/Remove/Repair)
-- **CCMClientInfoService** - Comprehensive client information
-- **CCMSoftwareUpdateService** - Software updates management
-- **CCMClientActionService** - Client actions (Hardware/Software inventory, Policy refresh)
-- **CCMTaskSequenceService** - Task sequence management
-- **CCMMaintenanceWindowService** - Maintenance windows
-- **CCMSiteService** - Site and connectivity management
-- **CCMLoggingService** - Logging configuration and operations
-- **CCMRegistryService** - Registry operations and provisioning mode
-
-### Rich Models
-- `CCMApplication`, `CCMPackage`, `CCMBaseline`, `CCMSoftwareUpdate`
-- `CCMClientInfo`, `CCMCacheInfo`, `CCMTaskSequence`
-- `CCMMaintenanceWindow`, `CCMLoggingConfiguration`
-- And many more strongly-typed models
-
-## 🚀 Quick Start
-
-### Basic Usage
+## Use
 
 ```csharp
 using PSCCMClient.Core;
+using PSCCMClient.Core.Models;
 
-// Create client for local computer
-var client = new CCMClient();
+var local = new CCMClient();
+var remote = new CCMClient("PC001");                                  // as the current user
+var other = new CCMClient("PC001", @"CONTOSO\admin", securePassword); // as someone else
 
-// Test connectivity
-bool connected = await client.TestConnectionAsync();
+var info = remote.Info.GetClientInfo();
 
-// Get comprehensive client information
-var clientInfo = await client.GetClientInfoAsync();
-Console.WriteLine($"Site: {clientInfo.SiteCode}, Version: {clientInfo.ClientVersion}");
-
-// Manage applications
-var apps = await client.Applications.GetApplicationsByNameAsync("7-Zip");
-if (apps.Any())
+foreach (var app in remote.Applications.GetApplications(names: new[] { "7-Zip" }))
 {
-    await client.Applications.InstallApplicationAsync(apps.First().Id);
+    remote.Applications.InvokeApplication(CCMApplicationAction.Install, app.Id!, app.Revision!, app.IsMachineTarget ?? true);
 }
 
-// Trigger hardware inventory
-await client.InvokeHardwareInventoryAsync(fullInventory: true);
+remote.SoftwareUpdates.InstallUpdates();
+remote.Actions.InvokeAction(CCMClientAction.MachinePol);
 ```
 
-### Remote Computer Management
+| Property | Covers |
+|---|---|
+| `Actions` | Client actions, schedules, schedule history, policy reset |
+| `Applications` | Applications: list, install, uninstall, repair |
+| `Baselines` | Configuration baselines: list, evaluate |
+| `Cache` | Cache content, size and location |
+| `Info` | Version, GUID, primary users, inventory times, service start, provisioning mode |
+| `Logging` | Log settings, stale log check |
+| `MaintenanceWindows` | Windows and whether something may run now |
+| `Site` | Site code, management point, update point, DNS suffix, internet state |
+| `SoftwareDistribution` | Packages and task sequences: list, start |
+| `SoftwareUpdates` | Missing updates, install, update groups, settings |
+| `Connection` | WMI, COM and registry access for anything else |
 
-```csharp
-// Connect to remote computer
-var remoteClient = new CCMClient("REMOTE-PC-01");
+`CMTraceLog` writes log files for CMTrace and needs no client.
 
-// Get and invoke packages
-var packages = await remoteClient.Packages.GetPackagesAsync();
-await remoteClient.Packages.InvokePackageAsync("ABC00123", "Install");
+## Conventions
 
-// Manage cache
-await remoteClient.Cache.SetCacheSizeAsync(10240); // 10 GB
-var cacheContent = await remoteClient.Cache.GetCacheContentAsync();
-```
+- Methods throw when they fail. `null` or an empty list means that there is nothing.
+- Starting something returns when the client has accepted it, not when it is finished. `CCMMethodException` has the
+  client's code if it refuses.
+- Setters that return `bool` return false when nothing had to change.
+- Calls are synchronous. Use `Task.Run` to keep a UI responsive.
 
-## 🔧 Advanced Examples
+## Remote computers
 
-### Configuration Baselines
-```csharp
-// Get and evaluate baselines
-var baselines = await client.Baselines.GetBaselinesAsync();
-foreach (var baseline in baselines)
-{
-    if (baseline.LastComplianceStatus == "Non-Compliant")
-    {
-        await client.Baselines.InvokeBaselineAsync(baseline.BaselineName);
-    }
-}
-```
+WMI goes over DCOM (TCP 135 and dynamic ports). Site, DNS suffix, internet state and cache changes use COM objects that
+only work locally, so the library starts PowerShell on the target through WMI and reads the result from a named pipe
+(TCP 445). Security products may report this.
 
-### Software Updates
-```csharp
-// Get available updates and install them
-var updates = await client.SoftwareUpdates.GetSoftwareUpdatesAsync();
-foreach (var update in updates.Where(u => u.EvaluationState == "Available"))
-{
-    await client.SoftwareUpdates.InvokeSoftwareUpdateAsync(update.UpdateID);
-}
-```
+## Tests
 
-### Client Actions
-```csharp
-// Trigger multiple client actions
-var results = await client.ClientActions.InvokeClientActionsAsync(
-    CCMClientActionService.ClientAction.MachinePol,
-    CCMClientActionService.ClientAction.UpdateScan,
-    CCMClientActionService.ClientAction.AppEval
-);
-```
-
-### Cache Management
-```csharp
-// Comprehensive cache management
-var cacheInfo = await client.Cache.GetCacheInfoAsync();
-Console.WriteLine($"Cache: {cacheInfo.Location} ({cacheInfo.Size} MB)");
-
-// List and remove old content
-var content = await client.Cache.GetCacheContentAsync();
-var oldContent = content.Where(c => c.LastReferenceTime < DateTime.Now.AddDays(-30));
-foreach (var item in oldContent)
-{
-    await client.Cache.RemoveCacheContentAsync(item.ContentId);
-}
-```
-
-## 📋 Complete PowerShell Mapping
-
-| PowerShell Function | C# Method | Service |
-|---------------------|-----------|---------|
-| `Get-CCMApplication` | `GetApplicationsAsync()` | Applications |
-| `Invoke-CCMApplication` | `InstallApplicationAsync()` | Applications |
-| `Get-CCMPackage` | `GetPackagesAsync()` | Packages |
-| `Invoke-CCMPackage` | `InvokePackageAsync()` | Packages |
-| `Get-CCMBaseline` | `GetBaselinesAsync()` | Baselines |
-| `Invoke-CCMBaseline` | `InvokeBaselineAsync()` | Baselines |
-| `Get-CCMCacheInfo` | `GetCacheInfoAsync()` | Cache |
-| `Set-CCMCacheSize` | `SetCacheSizeAsync()` | Cache |
-| `Get-CCMClientInfo` | `GetClientInfoAsync()` | ClientInfo |
-| `Get-CCMSoftwareUpdate` | `GetSoftwareUpdatesAsync()` | SoftwareUpdates |
-| `Invoke-CCMClientAction` | `InvokeClientActionAsync()` | ClientActions |
-| `Get-CCMTaskSequence` | `GetTaskSequencesAsync()` | TaskSequences |
-| `Get-CCMMaintenanceWindow` | `GetMaintenanceWindowsAsync()` | MaintenanceWindows |
-| `Get-CCMSite` | `GetSiteAsync()` | Site |
-| `Get-CCMLoggingConfiguration` | `GetLoggingConfigurationAsync()` | Logging |
-| `Get-CCMRegistryProperty` | `GetRegistryPropertyAsync()` | Registry |
-| *...and 50+ more functions* | *...with full coverage* | *...across all services* |
-
-## 🔄 Async/Sync Pattern Support
-
-Every operation supports both patterns:
-
-```csharp
-// Async (recommended)
-var apps = await client.Applications.GetApplicationsAsync();
-
-// Synchronous
-var apps = client.Applications.GetApplications();
-```
-
-## 🛡️ Error Handling
-
-```csharp
-try
-{
-    var client = new CCMClient("remote-computer");
-    var info = await client.GetClientInfoAsync();
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"SCCM operation failed: {ex.Message}");
-}
-catch (UnauthorizedAccessException ex)
-{
-    Console.WriteLine($"Access denied: {ex.Message}");
-}
-```
-
-## 📊 Architecture
-
-```
-CCMClient (Main Entry Point)
-├── Applications (CCMApplicationService)
-├── Packages (CCMPackageService)  
-├── Baselines (CCMBaselineService)
-├── Cache (CCMCacheService)
-├── ClientInfo (CCMClientInfoService)
-├── SoftwareUpdates (CCMSoftwareUpdateService)
-├── ClientActions (CCMClientActionService)
-├── TaskSequences (CCMTaskSequenceService)
-├── MaintenanceWindows (CCMMaintenanceWindowService)
-├── Site (CCMSiteService)
-├── Logging (CCMLoggingService)
-└── Registry (CCMRegistryService)
-```
-
-## 📋 Requirements
-
-- **.NET 8.0+** - Built on modern .NET
-- **Windows Only** - Uses Windows Management Instrumentation (WMI)
-- **SCCM Client Required** - Target machines must have Configuration Manager client installed
-- **Administrative Rights** - Many operations require elevated privileges
-
-## 🤝 PowerShell Compatibility
-
-This C# library maintains 100% compatibility with the existing PowerShell module. You can use both simultaneously without conflicts.
-
-## 📄 License
-
-This project follows the same license as the original PSCCMClient PowerShell module.
-
----
-
-**🎉 Complete Feature Parity Achieved!** 
-
-This C# library now provides full access to all 60+ functions available in the PowerShell module, with modern async/await patterns, strong typing, and comprehensive error handling.
+Services only use `ICCMConnection`. Pass your own implementation to `new CCMClient(connection)` to test without a client.

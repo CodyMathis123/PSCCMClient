@@ -1,282 +1,120 @@
 using System;
-using System.Security;
-using System.IO;
-using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Management;
+using System.Linq;
+using System.Text.RegularExpressions;
+using PSCCMClient.Core.Connection;
 using PSCCMClient.Core.Models;
-using PSCCMClient.Core.Services.Infrastructure;
-using PSCCMClient.Core.Interfaces;
 
 namespace PSCCMClient.Core.Services
 {
     /// <summary>
-    /// Service for managing Configuration Manager cache
+    /// The client cache. It is read from WMI, and changed through the client's COM object: changing the WMI instances
+    /// would bypass the client and leave files behind.
     /// </summary>
-    public class CCMCacheService : CCMServiceBase, ICCMCacheService
+    public sealed class CCMCacheService
     {
-        public CCMCacheService(string computerName) : base(computerName)
-        {
-        }
+        private const string ProgId = "UIResource.UIResourceMgr";
 
-        /// <summary>
-        /// Creates a new CCMCacheService with credential support
-        /// </summary>
-        /// <param name="computerName">Computer name to connect to</param>
-        /// <param name="username">Username for authentication</param>
-        /// <param name="password">Password for authentication</param>
-        /// <param name="domain">Domain for authentication (optional)</param>
-        public CCMCacheService(string computerName, string username, SecureString password, string? domain = null) 
-            : base(computerName, username, password, domain)
-        {
-        }
+        private readonly ICCMConnection _connection;
 
-        /// <summary>
-        /// Gets cache information from the client
-        /// </summary>
-        /// <returns>Cache information</returns>
-        public async Task<CCMCacheInfo?> GetCacheInfoAsync()
-        {
-            return await Task.Run(() => GetCacheInfo());
-        }
+        public CCMCacheService(ICCMConnection connection) => _connection = connection;
 
-        /// <summary>
-        /// Gets cache information from the client (synchronous)
-        /// </summary>
-        /// <returns>Cache information</returns>
-        public CCMCacheInfo? GetCacheInfo()
-        {
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\CCM\\SoftMgmtAgent");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CacheConfig");
-
-                foreach (ManagementObject obj in results)
+        /// <summary>Gets the cache settings, null when the client has none.</summary>
+        public CCMCacheInfo? GetCacheInfo() =>
+            _connection.Query(CCMNamespaces.Cache, "SELECT * FROM CacheConfig")
+                .Select(source => new CCMCacheInfo
                 {
-                    return new CCMCacheInfo
-                    {
-                        ComputerName = ActualComputerName,
-                        Location = obj["Location"]?.ToString() ?? "",
-                        Size = Convert.ToInt32(obj["Size"] ?? 0)
-                    };
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve cache info", ex);
-            }
+                    ComputerName = _connection.ComputerName,
+                    Location = source.GetString("Location"),
+                    Size = source.GetInteger("Size")
+                })
+                .FirstOrDefault();
 
-            return null;
-        }
-
-        /// <summary>
-        /// Gets cache content from the client
-        /// </summary>
-        /// <returns>List of cached content</returns>
-        public async Task<List<CCMCacheContent>> GetCacheContentAsync()
-        {
-            return await Task.Run(() => GetCacheContent());
-        }
-
-        /// <summary>
-        /// Gets cache content from the client (synchronous)
-        /// </summary>
-        /// <returns>List of cached content</returns>
-        public List<CCMCacheContent> GetCacheContent()
-        {
-            var content = new List<CCMCacheContent>();
-
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\CCM\\SoftMgmtAgent");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CacheInfoEx");
-
-                foreach (ManagementObject obj in results)
+        /// <summary>Gets what is in the cache.</summary>
+        public IReadOnlyList<CCMCacheContent> GetCacheContent() =>
+            _connection.Query(CCMNamespaces.Cache, "SELECT * FROM CacheInfoEx")
+                .Select(source => new CCMCacheContent
                 {
-                    content.Add(new CCMCacheContent
-                    {
-                        ComputerName = ActualComputerName,
-                        ContentId = obj["ContentId"]?.ToString() ?? "",
-                        ContentVersion = obj["ContentVer"]?.ToString() ?? "",
-                        Location = obj["Location"]?.ToString() ?? "",
-                        LastReferenceTime = ConvertWmiDateTime(obj["LastReferenced"]),
-                        ReferenceCount = Convert.ToInt32(obj["ReferenceCount"] ?? 0),
-                        ContentSize = Convert.ToInt64(obj["ContentSize"] ?? 0),
-                        ContentComplete = Convert.ToBoolean(obj["ContentComplete"] ?? false),
-                        CacheElementId = obj["CacheID"]?.ToString() ?? ""
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve cache content", ex);
-            }
-
-            return content;
-        }
+                    ComputerName = _connection.ComputerName,
+                    ContentId = source.GetString("ContentId"),
+                    ContentVersion = source.GetString("ContentVer"),
+                    Location = source.GetString("Location"),
+                    LastReferenceTime = source.GetDate("LastReferenced"),
+                    ReferenceCount = source.GetInteger("ReferenceCount"),
+                    ContentSize = source.GetInteger("ContentSize"),
+                    ContentComplete = source.GetBoolean("ContentComplete"),
+                    CacheElementId = source.GetString("CacheID")
+                })
+                .ToList();
 
         /// <summary>
-        /// Sets the cache location
+        /// Moves the cache to the ccmcache folder in <paramref name="location"/>, which may include "ccmcache" itself.
+        /// Returns false when it was already there.
         /// </summary>
-        /// <param name="location">New cache location</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> SetCacheLocationAsync(string location)
-        {
-            return await Task.Run(() => SetCacheLocation(location));
-        }
-
-        /// <summary>
-        /// Sets the cache location (synchronous)
-        /// </summary>
-        /// <param name="location">New cache location</param>
-        /// <returns>True if successful</returns>
         public bool SetCacheLocation(string location)
         {
-            try
+            var parent = Regex.Replace(location.TrimEnd('\\'), @"(\A|\\)ccmcache\z", "", RegexOptions.IgnoreCase);
+            if (!Regex.IsMatch(parent, @"\A[A-Za-z]:(\\|\z)"))
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\SoftMgmtAgent");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CacheConfig");
-
-                foreach (ManagementObject obj in results)
-                {
-                    obj["Location"] = location;
-                    obj.Put();
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("set cache location", ex);
+                throw new ArgumentException($"'{location}' is not a local path with a drive.", nameof(location));
             }
 
-            return false;
+            var target = parent + @"\ccmcache";
+            if (IsLocation(target))
+            {
+                return false;
+            }
+
+            // "C:" alone would mean the current directory of that drive
+            _connection.SetComProperty(ProgId, "GetCacheInfo", "Location", parent.Length == 2 ? parent + "\\" : parent);
+            return IsLocation(target) ? true : throw new InvalidOperationException($"The client did not change the cache location to {target}.");
         }
 
-        /// <summary>
-        /// Sets the cache size
-        /// </summary>
-        /// <param name="sizeInMB">New cache size in MB</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> SetCacheSizeAsync(int sizeInMB)
-        {
-            return await Task.Run(() => SetCacheSize(sizeInMB));
-        }
-
-        /// <summary>
-        /// Sets the cache size (synchronous)
-        /// </summary>
-        /// <param name="sizeInMB">New cache size in MB</param>
-        /// <returns>True if successful</returns>
+        /// <summary>Sets the size limit. Returns false when it already had that size.</summary>
         public bool SetCacheSize(int sizeInMB)
         {
-            try
+            if (sizeInMB < 1 || sizeInMB > 99999)
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\SoftMgmtAgent");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CacheConfig");
-
-                foreach (ManagementObject obj in results)
-                {
-                    obj["Size"] = sizeInMB;
-                    obj.Put();
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("set cache size", ex);
+                throw new ArgumentOutOfRangeException(nameof(sizeInMB), sizeInMB, "The size must be 1 to 99999 MB.");
             }
 
-            return false;
+            if (GetCacheInfo()?.Size == sizeInMB)
+            {
+                return false;
+            }
+
+            _connection.SetComProperty(ProgId, "GetCacheInfo", "TotalSize", sizeInMB);
+            return GetCacheInfo()?.Size == sizeInMB ? true : throw new InvalidOperationException($"The client did not change the cache size to {sizeInMB} MB.");
         }
 
-        /// <summary>
-        /// Removes cache content by content ID
-        /// </summary>
-        /// <param name="contentId">Content ID to remove</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> RemoveCacheContentAsync(string contentId)
+        /// <summary>Removes an item from <see cref="GetCacheContent"/> together with its files.</summary>
+        /// <param name="content">The item.</param>
+        /// <param name="force">Removes it even if it is marked as persistent.</param>
+        public void RemoveCacheContent(CCMCacheContent content, bool force = false)
         {
-            return await Task.Run(() => RemoveCacheContent(contentId));
-        }
-
-        /// <summary>
-        /// Removes cache content by content ID (synchronous)
-        /// </summary>
-        /// <param name="contentId">Content ID to remove</param>
-        /// <returns>True if successful</returns>
-        public bool RemoveCacheContent(string contentId)
-        {
-            try
+            if (string.IsNullOrEmpty(content.CacheElementId))
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\SoftMgmtAgent");
-                using var results = QueryWMIObjects(namespacePath, $"SELECT * FROM CacheInfoEx WHERE ContentId = '{contentId}'");
-
-                foreach (ManagementObject obj in results)
-                {
-                    obj.Delete();
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException($"remove cache content '{contentId}'", ex);
+                throw new ArgumentException("The content has no cache element ID.", nameof(content));
             }
 
-            return false;
+            if (force)
+            {
+                _connection.InvokeCom(ProgId, "GetCacheInfo.DeleteCacheElementEx", content.CacheElementId, 1);
+            }
+            else
+            {
+                _connection.InvokeCom(ProgId, "GetCacheInfo.DeleteCacheElement", content.CacheElementId);
+            }
         }
 
-        /// <summary>
-        /// Repairs cache location by recreating the directory structure
-        /// </summary>
-        /// <returns>True if successful</returns>
-        public async Task<bool> RepairCacheLocationAsync()
-        {
-            return await Task.Run(() => RepairCacheLocation());
-        }
-
-        /// <summary>
-        /// Repairs cache location by fixing path issues and recreating directory structure (synchronous)
-        /// </summary>
-        /// <returns>True if successful</returns>
+        /// <summary>Repairs doubled separators and repeated ccmcache folders. Returns false when nothing was wrong.</summary>
         public bool RepairCacheLocation()
         {
-            try
-            {
-                var cacheInfo = GetCacheInfo();
-                if (cacheInfo != null && !string.IsNullOrEmpty(cacheInfo.Location))
-                {
-                    string currentLocation = cacheInfo.Location;
-                    // Fix common path issues like the PowerShell version: double backslashes and duplicate ccmcache
-                    string newLocation = currentLocation
-                        .Replace("\\\\", "\\")  // Replace double backslashes
-                        .Replace("ccmcache\\ccmcache", "ccmcache"); // Fix duplicate ccmcache
-                    
-                    // Use regex pattern like PowerShell: -replace '(ccmcache\\?)+', 'ccmcache'
-                    newLocation = System.Text.RegularExpressions.Regex.Replace(newLocation, @"(ccmcache\\?)+", "ccmcache");
-
-                    if (!newLocation.Equals(currentLocation, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // Path was repaired, set the new location
-                        if (!SetCacheLocation(newLocation))
-                        {
-                            return false;
-                        }
-                    }
-
-                    // Ensure the directory exists
-                    if (!Directory.Exists(newLocation))
-                    {
-                        Directory.CreateDirectory(newLocation);
-                    }
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("repair cache location", ex);
-            }
-
-            return false;
+            var current = GetCacheInfo()?.Location ?? throw new InvalidOperationException("The client has no cache location.");
+            var repaired = Regex.Replace(current.Replace(@"\\", @"\"), @"(ccmcache\\?)+", "ccmcache", RegexOptions.IgnoreCase);
+            return !string.Equals(repaired, current, StringComparison.OrdinalIgnoreCase) && SetCacheLocation(repaired);
         }
+
+        private bool IsLocation(string path) => string.Equals(GetCacheInfo()?.Location, path, StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -1,153 +1,47 @@
 using System;
-using System.Security;
-using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Management;
+using System.Linq;
+using PSCCMClient.Core.Connection;
 using PSCCMClient.Core.Models;
-using PSCCMClient.Core.Services.Infrastructure;
-using PSCCMClient.Core.Interfaces;
 
 namespace PSCCMClient.Core.Services
 {
-    /// <summary>
-    /// Service for managing Configuration Manager configuration baselines
-    /// </summary>
-    public class CCMBaselineService : CCMServiceBase, ICCMBaselineService
+    /// <summary>Configuration baselines.</summary>
+    public sealed class CCMBaselineService
     {
-        public CCMBaselineService(string computerName) : base(computerName)
-        {
-        }
+        private static readonly string?[] ComplianceStates = { "Non-Compliant", "Compliant", "Compliance State Unknown", null, "Error" };
 
-        /// <summary>
-        /// Creates a new CCMBaselineService with credential support
-        /// </summary>
-        /// <param name="computerName">Computer name to connect to</param>
-        /// <param name="username">Username for authentication</param>
-        /// <param name="password">Password for authentication</param>
-        /// <param name="domain">Domain for authentication (optional)</param>
-        public CCMBaselineService(string computerName, string username, SecureString password, string? domain = null) 
-            : base(computerName, username, password, domain)
-        {
-        }
+        /// <summary>Arguments of TriggerEvaluation, copied from the baseline. Not every baseline has all of them.</summary>
+        private static readonly string[] EvaluationArguments = { "IsEnforced", "IsMachineTarget", "Name", "PolicyType", "Version" };
 
-        /// <summary>
-        /// Gets configuration baselines from the client
-        /// </summary>
-        /// <param name="baselineName">Optional baseline name filter</param>
-        /// <returns>List of configuration baselines</returns>
-        public async Task<List<CCMBaseline>> GetBaselinesAsync(string? baselineName = null)
-        {
-            return await Task.Run(() => GetBaselines(baselineName));
-        }
+        private readonly ICCMConnection _connection;
 
-        /// <summary>
-        /// Gets configuration baselines from the client (synchronous)
-        /// </summary>
-        /// <param name="baselineName">Optional baseline name filter</param>
-        /// <returns>List of configuration baselines</returns>
-        public List<CCMBaseline> GetBaselines(string? baselineName = null)
-        {
-            var baselines = new List<CCMBaseline>();
-            
-            var query = string.IsNullOrEmpty(baselineName)
-                ? "SELECT * FROM SMS_DesiredConfiguration"
-                : $"SELECT * FROM SMS_DesiredConfiguration WHERE DisplayName = '{baselineName}'";
+        public CCMBaselineService(ICCMConnection connection) => _connection = connection;
 
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\ccm\\dcm");
-                using var results = QueryWMIObjects(namespacePath, query);
-
-                foreach (ManagementObject obj in results)
+        /// <summary>Gets baselines whose display name is exactly one of the given ones, or all without names.</summary>
+        public IReadOnlyList<CCMBaseline> GetBaselines(IEnumerable<string>? names = null) =>
+            _connection.Query(CCMNamespaces.Dcm, "SELECT * FROM SMS_DesiredConfiguration" + Wql.WhereAny(("DisplayName", names)))
+                .Select(source => new CCMBaseline
                 {
-                    baselines.Add(new CCMBaseline
-                    {
-                        ComputerName = ActualComputerName,
-                        BaselineName = obj["DisplayName"]?.ToString() ?? "",
-                        Version = obj["Version"]?.ToString() ?? "",
-                        LastComplianceStatus = GetComplianceStatus(obj["LastComplianceStatus"]),
-                        LastEvalTime = ConvertWmiDateTime(obj["LastEvalTime"])
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve baselines", ex);
-            }
-
-            return baselines;
-        }
+                    ComputerName = _connection.ComputerName,
+                    BaselineName = source.GetString("DisplayName"),
+                    Version = source.GetString("Version"),
+                    LastComplianceStatus = CCMStates.Describe(source.GetInteger("LastComplianceStatus"), ComplianceStates),
+                    LastEvalTime = source.GetDate("LastEvalTime"),
+                    Instance = source
+                })
+                .ToList();
 
         /// <summary>
-        /// Invokes evaluation of a configuration baseline
+        /// Starts the evaluation of a baseline from <see cref="GetBaselines"/>. Throws
+        /// <see cref="CCMMethodException"/> if the client refuses it.
         /// </summary>
-        /// <param name="baselineName">Name of the baseline to evaluate</param>
-        /// <returns>True if evaluation was triggered successfully</returns>
-        public async Task<bool> InvokeBaselineAsync(string baselineName)
+        public void InvokeBaseline(CCMBaseline baseline)
         {
-            return await Task.Run(() => InvokeBaseline(baselineName));
-        }
-
-        /// <summary>
-        /// Invokes evaluation of a configuration baseline (synchronous)
-        /// </summary>
-        /// <param name="baselineName">Name of the baseline to evaluate</param>
-        /// <returns>True if evaluation was triggered successfully</returns>
-        public bool InvokeBaseline(string baselineName)
-        {
-            try
-            {
-                var query = $"SELECT * FROM SMS_DesiredConfiguration WHERE DisplayName = '{baselineName}'";
-                var namespacePath = GetNamespacePath("root\\ccm\\dcm");
-                using var results = QueryWMIObjects(namespacePath, query);
-
-                foreach (ManagementObject obj in results)
-                {
-                    // Build arguments for TriggerEvaluation method
-                    var inParams = obj.GetMethodParameters("TriggerEvaluation");
-                    
-                    // Copy properties that exist
-                    var propertyOptions = new[] { "IsEnforced", "IsMachineTarget", "Name", "PolicyType", "Version" };
-                    foreach (var property in propertyOptions)
-                    {
-                        try
-                        {
-                            var value = obj[property];
-                            if (value != null)
-                            {
-                                inParams[property] = value;
-                            }
-                        }
-                        catch
-                        {
-                            // Property doesn't exist, skip it
-                        }
-                    }
-
-                    var outParams = obj.InvokeMethod("TriggerEvaluation", inParams, null);
-                    return WMIHelper.IsMethodCallSuccessful(outParams);
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException($"invoke baseline '{baselineName}'", ex);
-            }
-
-            return false;
-        }
-
-        private static string GetComplianceStatus(object? statusValue)
-        {
-            if (statusValue == null) return "Unknown";
-
-            return Convert.ToInt32(statusValue) switch
-            {
-                0 => "Non-Compliant",
-                1 => "Compliant",
-                2 => "Compliance State Unknown",
-                4 => "Error",
-                _ => "Unknown"
-            };
+            var source = baseline.Instance ?? throw new ArgumentException("The baseline does not come from GetBaselines.", nameof(baseline));
+            var arguments = EvaluationArguments.Where(source.Has).ToDictionary(name => name, source.Get);
+            CCMMethodException.ThrowIfFailed("SMS_DesiredConfiguration.TriggerEvaluation",
+                _connection.InvokeMethod(CCMNamespaces.Dcm, "SMS_DesiredConfiguration", "TriggerEvaluation", arguments));
         }
     }
 }

@@ -20,27 +20,17 @@ Get-CCMApplication -ApplicationName '7-Zip' -ComputerName Workstation1 | Invoke-
 
 The C# library is the foundation for a planned C# binary version of this PowerShell module, and can also be used from .NET applications.
 
-> **Not ready for use.** Many methods do not match the PowerShell module yet. See [dev/PARITY.md](dev/PARITY.md) for the state of each function.
+> **Not ready for use.** Nothing has been checked against a real ConfigMgr client yet. See [dev/PARITY.md](dev/PARITY.md) for the state of each function.
 
 ```csharp
 using PSCCMClient.Core;
 
-// Create a client for the local computer
-var client = new CCMClient();
-
-// Get all applications
-var applications = await client.Applications.GetApplicationsAsync();
-
-// Get applications by name
-var specificApps = await client.Applications.GetApplicationsByNameAsync("7-Zip");
-
-// Install an application
-await client.Applications.InstallApplicationAsync("ScopeId_12345678-1234-1234-1234-123456789012/Application_87654321-4321-4321-4321-210987654321");
-
-// Work with packages
-var packages = await client.Packages.GetPackagesAsync();
-await client.Packages.InvokePackageAsync("ABC00123", "Install");
+var client = new CCMClient("PC001");
+var info = client.Info.GetClientInfo();
+var applications = client.Applications.GetApplications(names: new[] { "7-Zip" });
 ```
+
+[More in the library's README](src/PSCCMClient.Core/README.md)
 
 ### Building the C# Library
 

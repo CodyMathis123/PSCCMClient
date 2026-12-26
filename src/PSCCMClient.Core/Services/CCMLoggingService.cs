@@ -1,238 +1,106 @@
 using System;
-using System.Security;
 using System.Collections.Generic;
-using System.IO;
-using System.Threading.Tasks;
-using System.Management;
+using System.Linq;
+using PSCCMClient.Core.Connection;
 using PSCCMClient.Core.Models;
-using PSCCMClient.Core.Services.Infrastructure;
-using PSCCMClient.Core.Interfaces;
 
 namespace PSCCMClient.Core.Services
 {
-    /// <summary>
-    /// Service for managing Configuration Manager logging
-    /// </summary>
-    public class CCMLoggingService : CCMServiceBase, ICCMLoggingService
+    /// <summary>Log settings and state of the client's logs.</summary>
+    public sealed class CCMLoggingService
     {
-        public CCMLoggingService(string computerName) : base(computerName)
-        {
-        }
+        private const string Hklm = "HKEY_LOCAL_MACHINE";
+        private const string LoggingKey = @"SOFTWARE\Microsoft\CCM\Logging\@Global";
 
-        /// <summary>
-        /// Creates a new CCMLoggingService with credential support
-        /// </summary>
-        /// <param name="computerName">Computer name to connect to</param>
-        /// <param name="username">Username for authentication</param>
-        /// <param name="password">Password for authentication</param>
-        /// <param name="domain">Domain for authentication (optional)</param>
-        public CCMLoggingService(string computerName, string username, SecureString password, string? domain = null) 
-            : base(computerName, username, password, domain)
-        {
-        }
+        private readonly ICCMConnection _connection;
 
-        /// <summary>
-        /// Gets logging configuration
-        /// </summary>
-        /// <returns>Logging configuration</returns>
-        public async Task<CCMLoggingConfiguration?> GetLoggingConfigurationAsync()
-        {
-            return await Task.Run(() => GetLoggingConfiguration());
-        }
+        public CCMLoggingService(ICCMConnection connection) => _connection = connection;
 
-        /// <summary>
-        /// Gets logging configuration (synchronous)
-        /// </summary>
-        /// <returns>Logging configuration</returns>
+        /// <summary>Gets the log settings, null when the client has none.</summary>
         public CCMLoggingConfiguration? GetLoggingConfiguration()
         {
-            try
+            var source = _connection.Query(CCMNamespaces.ActualConfig, "SELECT * FROM CCM_Logging_GlobalConfiguration").FirstOrDefault();
+            return source == null ? null : new CCMLoggingConfiguration
             {
-                var namespacePath = GetNamespacePath("root\\ccm\\policy\\machine\\actualconfig");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_Logging_GlobalConfiguration");
+                LogDirectory = GetLogDirectory(),
+                LogMaxSize = source.GetInteger("LogMaxSize"),
+                LogMaxHistory = source.GetInteger("LogMaxHistory"),
+                LogLevel = source.GetInteger("LogLevel"),
+                LogEnabled = source.GetBoolean("LogEnabled")
+            };
+        }
 
-                foreach (ManagementObject obj in results)
+        /// <summary>Changes the given log settings. The client uses them after its service restarts.</summary>
+        public void SetLoggingConfiguration(CCMLogLevel? level = null, int? maxSize = null, int? maxHistory = null)
+        {
+            void Set(string name, int? value)
+            {
+                if (value != null)
                 {
-                    // Get-CCMLoggingConfiguration takes this one from the registry
-                    var logDirectory = RegistryHelper.GetValue(Target, "HKEY_LOCAL_MACHINE",
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogDirectory")?.ToString() ?? "";
-
-                    return new CCMLoggingConfiguration
-                    {
-                        ComputerName = ActualComputerName,
-                        LogDirectory = logDirectory,
-                        LogMaxSize = Convert.ToInt32(obj["LogMaxSize"] ?? 0),
-                        LogMaxHistory = Convert.ToInt32(obj["LogMaxHistory"] ?? 0),
-                        LogLevel = Convert.ToInt32(obj["LogLevel"] ?? 0),
-                        LogEnabled = Convert.ToBoolean(obj["LogEnabled"] ?? false)
-                    };
+                    // Set-CCMLoggingConfiguration writes strings. Which type the client expects needs a live check
+                    _connection.SetRegistryValue(Hklm, LoggingKey, name, value.Value, "DWORD", force: true);
                 }
             }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve logging configuration", ex);
-            }
 
-            return null;
+            Set("LogLevel", (int?)level);
+            Set("LogMaxSize", maxSize);
+            Set("LogMaxHistory", maxHistory);
         }
 
         /// <summary>
-        /// Sets logging configuration
+        /// Checks whether a client log was written to within <paramref name="staleAfter"/>. When the log does not exist,
+        /// ccmsetup activity in the last 24 hours counts as active, unless the fallback is off.
         /// </summary>
-        /// <param name="logLevel">Log level (0=Off, 1=Error, 2=Warning, 3=Info, 4=Verbose)</param>
-        /// <param name="logMaxSize">Maximum log file size in bytes</param>
-        /// <param name="logMaxHistory">Maximum number of log history files</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> SetLoggingConfigurationAsync(int? logLevel = null, int? logMaxSize = null, int? logMaxHistory = null)
+        public CCMLogStatus TestLog(string logFileName, TimeSpan staleAfter, bool useSetupLogFallback = true)
         {
-            return await Task.Run(() => SetLoggingConfiguration(logLevel, logMaxSize, logMaxHistory));
+            if (logFileName.IndexOfAny(new[] { '\\', '/' }) >= 0)
+            {
+                throw new ArgumentException("Give a file name without a folder.", nameof(logFileName));
+            }
+
+            if (!logFileName.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
+            {
+                logFileName += ".log";
+            }
+
+            var directory = GetLogDirectory() ?? throw new InvalidOperationException("The client has no log directory.");
+            var windows = _connection.Query(CCMNamespaces.Windows, "SELECT WindowsDirectory FROM Win32_OperatingSystem").Single().GetString("WindowsDirectory");
+            var logWritten = GetLastModified($@"{directory.TrimEnd('\\')}\{logFileName}");
+            var setupWritten = GetLastModified($@"{windows}\ccmsetup\Logs\ccmsetup.log");
+
+            CCMLogState state;
+            if (logWritten != null)
+            {
+                state = DateTime.Now - logWritten > staleAfter ? CCMLogState.Stale : CCMLogState.Active;
+            }
+            else if (!useSetupLogFallback)
+            {
+                state = CCMLogState.NotFound;
+            }
+            else
+            {
+                state = setupWritten != null && DateTime.Now - setupWritten < TimeSpan.FromHours(24) ? CCMLogState.Active : CCMLogState.Stale;
+            }
+
+            return new CCMLogStatus
+            {
+                ComputerName = _connection.ComputerName,
+                LogFileName = logFileName,
+                LogLastWriteTime = logWritten,
+                CCMSetupLastWriteTime = setupWritten,
+                State = state
+            };
         }
 
-        /// <summary>
-        /// Sets logging configuration (synchronous)
-        /// </summary>
-        /// <param name="logLevel">Log level (0=Off, 1=Error, 2=Warning, 3=Info, 4=Verbose)</param>
-        /// <param name="logMaxSize">Maximum log file size in bytes</param>
-        /// <param name="logMaxHistory">Maximum number of log history files</param>
-        /// <returns>True if successful</returns>
-        public bool SetLoggingConfiguration(int? logLevel = null, int? logMaxSize = null, int? logMaxHistory = null)
+        private string? GetLogDirectory() => _connection.GetRegistryValue(Hklm, LoggingKey, "LogDirectory")?.ToString();
+
+        private DateTime? GetLastModified(string path)
         {
-            try
-            {
-                bool anyChanges = false;
+            var query = "SELECT LastModified FROM CIM_DataFile WHERE Name = " + Wql.Quote(path);
 
-                // Use registry operations like PowerShell does
-                if (logLevel.HasValue)
-                {
-                    RegistryHelper.SetValue(Target, "HKEY_LOCAL_MACHINE",
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogLevel", logLevel.Value, "DWORD", force: true);
-                    anyChanges = true;
-                }
-
-                if (logMaxSize.HasValue)
-                {
-                    RegistryHelper.SetValue(Target, "HKEY_LOCAL_MACHINE",
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogMaxSize", logMaxSize.Value, "DWORD", force: true);
-                    anyChanges = true;
-                }
-
-                if (logMaxHistory.HasValue)
-                {
-                    RegistryHelper.SetValue(Target, "HKEY_LOCAL_MACHINE",
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogMaxHistory", logMaxHistory.Value, "DWORD", force: true);
-                    anyChanges = true;
-                }
-
-                return anyChanges;
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("set logging configuration", ex);
-            }
-        }
-
-        /// <summary>
-        /// Writes an entry to the CCM log
-        /// </summary>
-        /// <param name="value">Message to log</param>
-        /// <param name="severity">Severity level (1=Informational, 2=Warning, 3=Error)</param>
-        /// <param name="component">Component name</param>
-        /// <param name="logfile">Log file name</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> WriteLogEntryAsync(string value, int severity = 1, string component = "PSCCMClient", string logfile = "CCMClient.log")
-        {
-            return await Task.Run(() => WriteLogEntry(value, severity, component, logfile));
-        }
-
-        /// <summary>
-        /// Writes an entry to the CCM log (synchronous)
-        /// </summary>
-        /// <param name="value">Message to log</param>
-        /// <param name="severity">Severity level (1=Informational, 2=Warning, 3=Error)</param>
-        /// <param name="component">Component name</param>
-        /// <param name="logfile">Log file name</param>
-        /// <returns>True if successful</returns>
-        public bool WriteLogEntry(string value, int severity = 1, string component = "PSCCMClient", string logfile = "CCMClient.log")
-        {
-            try
-            {
-                var logConfig = GetLoggingConfiguration();
-                if (logConfig != null && !string.IsNullOrEmpty(logConfig.LogDirectory))
-                {
-                    var logPath = Path.Combine(logConfig.LogDirectory, logfile);
-                    var timestamp = DateTime.Now.ToString("MM-dd-yyyy HH:mm:ss.fff");
-                    var severityText = severity switch
-                    {
-                        1 => "INFO",
-                        2 => "WARN",
-                        3 => "ERROR",
-                        _ => "INFO"
-                    };
-
-                    var logEntry = $"{timestamp} [{severityText}] {component}: {value}";
-                    
-                    // Ensure directory exists
-                    Directory.CreateDirectory(Path.GetDirectoryName(logPath) ?? "");
-                    
-                    File.AppendAllText(logPath, logEntry + Environment.NewLine);
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("write log entry", ex);
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Tests if log files are stale
-        /// </summary>
-        /// <param name="logDirectory">Directory to check (optional, uses client log directory if not specified)</param>
-        /// <param name="hoursStale">Number of hours to consider stale (default 24)</param>
-        /// <returns>Dictionary of log files and their stale status</returns>
-        public async Task<Dictionary<string, bool>> TestStaleLogsAsync(string? logDirectory = null, int hoursStale = 24)
-        {
-            return await Task.Run(() => TestStaleLogs(logDirectory, hoursStale));
-        }
-
-        /// <summary>
-        /// Tests if log files are stale (synchronous)
-        /// </summary>
-        /// <param name="logDirectory">Directory to check (optional, uses client log directory if not specified)</param>
-        /// <param name="hoursStale">Number of hours to consider stale (default 24)</param>
-        /// <returns>Dictionary of log files and their stale status</returns>
-        public Dictionary<string, bool> TestStaleLogs(string? logDirectory = null, int hoursStale = 24)
-        {
-            var results = new Dictionary<string, bool>();
-
-            try
-            {
-                if (string.IsNullOrEmpty(logDirectory))
-                {
-                    var logConfig = GetLoggingConfiguration();
-                    logDirectory = logConfig?.LogDirectory;
-                }
-
-                if (!string.IsNullOrEmpty(logDirectory) && Directory.Exists(logDirectory))
-                {
-                    var cutoffTime = DateTime.Now.AddHours(-hoursStale);
-                    var logFiles = Directory.GetFiles(logDirectory, "*.log");
-
-                    foreach (var logFile in logFiles)
-                    {
-                        var lastWriteTime = File.GetLastWriteTime(logFile);
-                        results[Path.GetFileName(logFile)] = lastWriteTime < cutoffTime;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("test stale logs", ex);
-            }
-
-            return results;
+            // The time can be outdated until the file is accessed, so read it twice, as Test-CCMStaleLog does
+            _connection.Query(CCMNamespaces.Windows, query);
+            return _connection.Query(CCMNamespaces.Windows, query).FirstOrDefault()?.GetDate("LastModified");
         }
     }
 }

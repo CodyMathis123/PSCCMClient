@@ -1,259 +1,131 @@
 using System;
-using System.Security;
-using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Management;
+using System.Linq;
+using PSCCMClient.Core.Connection;
 using PSCCMClient.Core.Models;
-using PSCCMClient.Core.Services.Infrastructure;
-using PSCCMClient.Core.Interfaces;
 
 namespace PSCCMClient.Core.Services
 {
-    /// <summary>
-    /// Service for managing Configuration Manager maintenance windows
-    /// </summary>
-    public class CCMMaintenanceWindowService : CCMServiceBase, ICCMMaintenanceWindowService
+    /// <summary>Maintenance windows.</summary>
+    public sealed class CCMMaintenanceWindowService
     {
-        public CCMMaintenanceWindowService(string computerName) : base(computerName)
+        /// <summary>Names as the PowerShell module shows them, by type number.</summary>
+        private static readonly string?[] TypeNames =
         {
-        }
+            null,
+            "All Deployment Service Window",
+            "Program Service Window",
+            "Reboot Required Service Window",
+            "Software Update Service Window",
+            "Task Sequences Service Window",
+            "Corresponds to non-working hours",
+        };
 
-        /// <summary>
-        /// Creates a new CCMMaintenanceWindowService with credential support
-        /// </summary>
-        /// <param name="computerName">Computer name to connect to</param>
-        /// <param name="username">Username for authentication</param>
-        /// <param name="password">Password for authentication</param>
-        /// <param name="domain">Domain for authentication (optional)</param>
-        public CCMMaintenanceWindowService(string computerName, string username, SecureString password, string? domain = null) 
-            : base(computerName, username, password, domain)
+        private readonly ICCMConnection _connection;
+
+        public CCMMaintenanceWindowService(ICCMConnection connection) => _connection = connection;
+
+        /// <summary>Gets the next occurrence of windows of the given types, or of all types.</summary>
+        public IReadOnlyList<CCMMaintenanceWindow> GetMaintenanceWindows(params CCMWindowType[] types)
         {
-        }
-
-        /// <summary>
-        /// Gets maintenance windows
-        /// </summary>
-        /// <returns>List of maintenance windows</returns>
-        public async Task<List<CCMMaintenanceWindow>> GetMaintenanceWindowsAsync()
-        {
-            return await Task.Run(() => GetMaintenanceWindows());
-        }
-
-        /// <summary>
-        /// Gets maintenance windows (synchronous)
-        /// </summary>
-        /// <returns>List of maintenance windows</returns>
-        public List<CCMMaintenanceWindow> GetMaintenanceWindows()
-        {
-            var windows = new List<CCMMaintenanceWindow>();
-
-            try
-            {
-                // Get the time zone first
-                string timeZone = GetTimeZone();
-
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_ServiceWindow");
-
-                foreach (ManagementObject obj in results)
+            var windows = _connection.Query(CCMNamespaces.ClientSdk, "SELECT * FROM CCM_ServiceWindow" + Filter("Type", types));
+            var timeZone = windows.Count == 0
+                ? null
+                : _connection.Query(CCMNamespaces.Windows, "SELECT Caption FROM Win32_TimeZone").FirstOrDefault()?.GetString("Caption");
+            return windows.Select(source => new CCMMaintenanceWindow
                 {
-                    var startTime = ConvertWmiDateTime(obj["StartTime"]);
-                    var endTime = ConvertWmiDateTime(obj["EndTime"]);
-                    
-                    windows.Add(new CCMMaintenanceWindow
-                    {
-                        ComputerName = ActualComputerName,
-                        TimeZone = timeZone,
-                        StartTime = startTime?.ToUniversalTime(),
-                        EndTime = endTime?.ToUniversalTime(),
-                        Duration = Convert.ToInt32(obj["Duration"] ?? 0),
-                        DurationDescription = GetDurationDescription(Convert.ToInt32(obj["Duration"] ?? 0)),
-                        MWID = obj["ID"]?.ToString() ?? "",
-                        Type = GetMaintenanceWindowType(obj["Type"])
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve maintenance windows", ex);
-            }
-
-            return windows;
+                    ComputerName = _connection.ComputerName,
+                    TimeZone = timeZone,
+                    StartTime = source.GetDate("StartTime")?.ToUniversalTime(),
+                    EndTime = source.GetDate("EndTime")?.ToUniversalTime(),
+                    Duration = source.GetInteger("Duration"),
+                    DurationDescription = source.GetInteger("Duration") is long seconds ? Describe(TimeSpan.FromSeconds(seconds)) : null,
+                    MWID = source.GetString("ID"),
+                    Type = CCMStates.Describe(source.GetInteger("Type"), TypeNames)
+                })
+                .ToList();
         }
 
-        /// <summary>
-        /// Gets service windows
-        /// </summary>
-        /// <returns>List of service windows</returns>
-        public async Task<List<CCMServiceWindow>> GetServiceWindowsAsync()
-        {
-            return await Task.Run(() => GetServiceWindows());
-        }
-
-        /// <summary>
-        /// Gets service windows (synchronous)
-        /// </summary>
-        /// <returns>List of service windows</returns>
-        public List<CCMServiceWindow> GetServiceWindows()
-        {
-            var windows = new List<CCMServiceWindow>();
-
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\CCM\\Policy\\Machine\\ActualConfig");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_ServiceWindow");
-
-                foreach (ManagementObject obj in results)
+        /// <summary>Gets windows of the given types, or of all types, as policy defines them.</summary>
+        public IReadOnlyList<CCMServiceWindow> GetServiceWindows(params CCMWindowType[] types) =>
+            _connection.Query(CCMNamespaces.ActualConfig, "SELECT * FROM CCM_ServiceWindow" + Filter("ServiceWindowType", types))
+                .Select(source => new CCMServiceWindow
                 {
-                    windows.Add(new CCMServiceWindow
-                    {
-                        ComputerName = ActualComputerName,
-                        Schedules = obj["Schedules"]?.ToString() ?? "",
-                        ServiceWindowID = obj["ServiceWindowID"]?.ToString() ?? "",
-                        ServiceWindowType = GetServiceWindowType(obj["ServiceWindowType"])
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve service windows", ex);
-            }
+                    ComputerName = _connection.ComputerName,
+                    Schedules = source.GetString("Schedules"),
+                    ServiceWindowID = source.GetString("ServiceWindowID"),
+                    ServiceWindowType = CCMStates.Describe(source.GetInteger("ServiceWindowType"), TypeNames)
+                })
+                .ToList();
 
-            return windows;
-        }
-
-        /// <summary>
-        /// Gets current window available time
-        /// </summary>
-        /// <returns>Available time information</returns>
-        public async Task<CCMCurrentWindowAvailableTime?> GetCurrentWindowAvailableTimeAsync()
+        /// <summary>Gets how much window time is left now.</summary>
+        public CCMWindowAvailability GetCurrentWindowAvailableTime(CCMWindowType type = CCMWindowType.SoftwareUpdate, bool fallbackToAllPrograms = false)
         {
-            return await Task.Run(() => GetCurrentWindowAvailableTime());
-        }
-
-        /// <summary>
-        /// Gets current window available time (synchronous)
-        /// </summary>
-        /// <returns>Available time information</returns>
-        public CCMCurrentWindowAvailableTime? GetCurrentWindowAvailableTime()
-        {
-            try
+            var fallback = ResolveFallback(type, fallbackToAllPrograms);
+            var result = Call("GetCurrentWindowAvailableTime", type, fallback);
+            return new CCMWindowAvailability
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                using var results = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_ServiceWindowManager");
-
-                foreach (ManagementObject obj in results)
-                {
-                    var inParams = obj.GetMethodParameters("GetCurrentWindowAvailableTime");
-                    var outParams = obj.InvokeMethod("GetCurrentWindowAvailableTime", inParams, null);
-
-                    if (outParams != null)
-                    {
-                        return new CCMCurrentWindowAvailableTime
-                        {
-                            ComputerName = ActualComputerName,
-                            AvailableTime = Convert.ToInt32(outParams["AvailableTime"] ?? 0),
-                            WindowType = Convert.ToInt32(outParams["WindowType"] ?? 0),
-                            ReturnValue = Convert.ToInt32(outParams["ReturnValue"] ?? 0)
-                        };
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("get current window available time", ex);
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Tests if a maintenance window is available now
-        /// </summary>
-        /// <returns>True if a window is available</returns>
-        public async Task<bool> TestIsWindowAvailableNowAsync()
-        {
-            return await Task.Run(() => TestIsWindowAvailableNow());
-        }
-
-        /// <summary>
-        /// Tests if a maintenance window is available now (synchronous)
-        /// </summary>
-        /// <returns>True if a window is available</returns>
-        public bool TestIsWindowAvailableNow()
-        {
-            try
-            {
-                var currentTime = DateTime.UtcNow;
-                var windows = GetMaintenanceWindows();
-
-                foreach (var window in windows)
-                {
-                    if (window.StartTime.HasValue && 
-                        window.EndTime.HasValue &&
-                        currentTime >= window.StartTime.Value && 
-                        currentTime <= window.EndTime.Value)
-                    {
-                        return true;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("test window availability", ex);
-            }
-
-            return false;
-        }
-
-        private string GetTimeZone()
-        {
-            var timeZone = QueryFirstWMIObject(GetNamespacePath("root\\cimv2"), "SELECT Caption FROM Win32_TimeZone");
-            return timeZone?["Caption"]?.ToString() ?? "";
-        }
-
-        private static string GetDurationDescription(int durationInSeconds)
-        {
-            var timeSpan = TimeSpan.FromSeconds(durationInSeconds);
-            
-            if (timeSpan.TotalDays >= 1)
-            {
-                return $"{(int)timeSpan.TotalDays} day(s) {timeSpan.Hours:D2}:{timeSpan.Minutes:D2}:{timeSpan.Seconds:D2}";
-            }
-            
-            return $"{timeSpan.Hours:D2}:{timeSpan.Minutes:D2}:{timeSpan.Seconds:D2}";
-        }
-
-        private static string GetMaintenanceWindowType(object? typeValue)
-        {
-            if (typeValue == null) return "Unknown";
-
-            return Convert.ToInt32(typeValue) switch
-            {
-                1 => "All Deployment Service Window",
-                2 => "Program Service Window",
-                3 => "Reboot Required Service Window",
-                4 => "Software Update Service Window",
-                5 => "Task Sequences Service Window",
-                6 => "Corresponds to non-working hours",
-                _ => "Unknown"
+                ComputerName = _connection.ComputerName,
+                MaintenanceWindowType = TypeNames[(int)type],
+                FallbackToAllProgramsWindow = fallback,
+                WindowAvailableTime = TimeSpan.FromSeconds(result.GetInteger("WindowAvailableTime")
+                    ?? throw new InvalidOperationException("GetCurrentWindowAvailableTime returned no WindowAvailableTime."))
             };
         }
 
-        private static string GetServiceWindowType(object? typeValue)
+        /// <summary>Asks the client whether something that takes up to <paramref name="maxRuntime"/> may run now.</summary>
+        /// <param name="maxRuntime">Passed to the client as is. The PowerShell help does not name the unit.</param>
+        public CCMWindowAvailability TestWindowAvailableNow(CCMWindowType type = CCMWindowType.SoftwareUpdate, uint maxRuntime = 0, bool fallbackToAllPrograms = false)
         {
-            if (typeValue == null) return "Unknown";
-
-            return Convert.ToInt32(typeValue) switch
-            {
-                1 => "All Deployment Service Window",
-                2 => "Program Service Window",
-                3 => "Reboot Required Service Window",
-                4 => "Software Update Service Window",
-                5 => "Task Sequences Service Window",
-                6 => "Corresponds to non-working hours",
-                _ => "Unknown"
-            };
+            var availability = GetCurrentWindowAvailableTime(type, fallbackToAllPrograms);
+            var result = Call("IsWindowAvailableNow", type, availability.FallbackToAllProgramsWindow, maxRuntime);
+            availability.CanProgramRunNow = result.GetBoolean("CanProgramRunNow")
+                ?? throw new InvalidOperationException("IsWindowAvailableNow returned no CanProgramRunNow.");
+            return availability;
         }
+
+        /// <summary>Text such as "1 Day 2 Hours", as the PowerShell module writes it. "0 Seconds" for none.</summary>
+        internal static string Describe(TimeSpan time)
+        {
+            var parts = new[] { (time.Days, "Day"), (time.Hours, "Hour"), (time.Minutes, "Minute"), (time.Seconds, "Second") }
+                .Where(p => p.Item1 != 0)
+                .Select(p => $"{p.Item1} {p.Item2}{(p.Item1 == 1 ? "" : "s")}")
+                .ToList();
+            return parts.Count == 0 ? "0 Seconds" : string.Join(" ", parts);
+        }
+
+        /// <summary>
+        /// Software updates ignore the caller: they fall back when there is no update window, or when the client
+        /// settings say so.
+        /// </summary>
+        private bool ResolveFallback(CCMWindowType type, bool requested)
+        {
+            if (type != CCMWindowType.SoftwareUpdate)
+            {
+                return requested;
+            }
+
+            return _connection.Query(CCMNamespaces.ClientSdk, "SELECT Duration FROM CCM_ServiceWindow WHERE Type = 4").Count == 0
+                || _connection.Query(CCMNamespaces.ActualConfig, "SELECT ServiceWindowManagement FROM CCM_SoftwareUpdatesClientConfig")
+                    .Any(s => s.GetBoolean("ServiceWindowManagement") == true);
+        }
+
+        private CCMInstance Call(string method, CCMWindowType type, bool fallback, uint? maxRuntime = null)
+        {
+            var arguments = new Dictionary<string, object?>
+            {
+                ["FallbackToAllProgramsWindow"] = fallback,
+                ["ServiceWindowType"] = (uint)type
+            };
+            if (maxRuntime != null)
+            {
+                arguments["MaxRuntime"] = maxRuntime.Value;
+            }
+
+            return _connection.InvokeMethod(CCMNamespaces.ClientSdk, "CCM_ServiceWindowManager", method, arguments);
+        }
+
+        private static string Filter(string property, CCMWindowType[] types) =>
+            types.Length == 0 ? "" : " WHERE " + string.Join(" OR ", types.Select(t => $"{property} = {(uint)t}"));
     }
 }

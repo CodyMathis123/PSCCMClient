@@ -1,209 +1,58 @@
 using System;
+
 namespace PSCCMClient.Core.Models
 {
-    /// <summary>
-    /// Represents a Configuration Manager application
-    /// </summary>
+    /// <summary>A deployed application (CCM_Application). Properties whose WMI type is not confirmed are <c>object</c> and hold the value as the client returns it.</summary>
     public class CCMApplication
     {
-        /// <summary>
-        /// Computer name where the application was retrieved from
-        /// </summary>
         public string ComputerName { get; set; } = "";
-
-        /// <summary>
-        /// Application name
-        /// </summary>
-        public string Name { get; set; } = "";
-
-        /// <summary>
-        /// Full application name
-        /// </summary>
-        public string FullName { get; set; } = "";
-
-        /// <summary>
-        /// Software version
-        /// </summary>
-        public string SoftwareVersion { get; set; } = "";
-
-        /// <summary>
-        /// Publisher
-        /// </summary>
-        public string Publisher { get; set; } = "";
-
-        /// <summary>
-        /// Description
-        /// </summary>
-        public string Description { get; set; } = "";
-
-        /// <summary>
-        /// Application ID
-        /// </summary>
-        public string Id { get; set; } = "";
-
-        /// <summary>
-        /// Revision
-        /// </summary>
-        public string Revision { get; set; } = "";
-
-        /// <summary>
-        /// Evaluation state
-        /// </summary>
-        public string EvaluationState { get; set; } = "";
-
-        /// <summary>
-        /// Error code
-        /// </summary>
-        public string ErrorCode { get; set; } = "";
-
-        /// <summary>
-        /// Allowed actions
-        /// </summary>
-        public string AllowedActions { get; set; } = "";
-
-        /// <summary>
-        /// Resolved state
-        /// </summary>
-        public string ResolvedState { get; set; } = "";
-
-        /// <summary>
-        /// Install state
-        /// </summary>
-        public string InstallState { get; set; } = "";
-
-        /// <summary>
-        /// Applicability state
-        /// </summary>
-        public string ApplicabilityState { get; set; } = "";
-
-        /// <summary>
-        /// Configure state
-        /// </summary>
-        public string ConfigureState { get; set; } = "";
-
-        /// <summary>
-        /// Last evaluation time
-        /// </summary>
+        public string? Name { get; set; }
+        public string? FullName { get; set; }
+        public string? SoftwareVersion { get; set; }
+        public string? Publisher { get; set; }
+        public string? Description { get; set; }
+        public string? Id { get; set; }
+        public string? Revision { get; set; }
+        public string? EvaluationState { get; set; }
+        public long? ErrorCode { get; set; }
+        public string[]? AllowedActions { get; set; }
+        public string? ResolvedState { get; set; }
+        public string? InstallState { get; set; }
+        public string? ApplicabilityState { get; set; }
+        public string? ConfigureState { get; set; }
         public DateTime? LastEvalTime { get; set; }
-
-        /// <summary>
-        /// Last install time
-        /// </summary>
         public DateTime? LastInstallTime { get; set; }
-
-        /// <summary>
-        /// Start time
-        /// </summary>
         public DateTime? StartTime { get; set; }
-
-        /// <summary>
-        /// Deadline
-        /// </summary>
         public DateTime? Deadline { get; set; }
-
-        /// <summary>
-        /// Next user scheduled time
-        /// </summary>
         public DateTime? NextUserScheduledTime { get; set; }
-
-        /// <summary>
-        /// Is machine target
-        /// </summary>
-        public bool IsMachineTarget { get; set; }
-
-        /// <summary>
-        /// Is preflight only
-        /// </summary>
-        public bool IsPreflightOnly { get; set; }
-
-        /// <summary>
-        /// Notify user
-        /// </summary>
-        public bool NotifyUser { get; set; }
-
-        /// <summary>
-        /// User UI experience
-        /// </summary>
-        public bool UserUIExperience { get; set; }
-
-        /// <summary>
-        /// Override service window
-        /// </summary>
-        public bool OverrideServiceWindow { get; set; }
-
-        /// <summary>
-        /// Reboot outside service window
-        /// </summary>
-        public bool RebootOutsideServiceWindow { get; set; }
-
-        /// <summary>
-        /// Application deployment types
-        /// </summary>
-        public string AppDTs { get; set; } = "";
-
-        /// <summary>
-        /// Content size
-        /// </summary>
-        public long ContentSize { get; set; }
-
-        /// <summary>
-        /// Deployment report
-        /// </summary>
-        public string DeploymentReport { get; set; } = "";
-
-        /// <summary>
-        /// Enforce preference
-        /// </summary>
-        public string EnforcePreference { get; set; } = "";
-
-        /// <summary>
-        /// Estimated install time
-        /// </summary>
-        public int EstimatedInstallTime { get; set; }
-
-        /// <summary>
-        /// File types
-        /// </summary>
-        public string FileTypes { get; set; } = "";
-
-        /// <summary>
-        /// High impact deployment
-        /// </summary>
-        public bool HighImpactDeployment { get; set; }
-
-        /// <summary>
-        /// Informative URL
-        /// </summary>
-        public string InformativeUrl { get; set; } = "";
-
-        /// <summary>
-        /// In progress actions
-        /// </summary>
-        public string InProgressActions { get; set; } = "";
-
-        /// <summary>
-        /// Percent complete
-        /// </summary>
-        public int PercentComplete { get; set; }
-
-        /// <summary>
-        /// Release date
-        /// </summary>
+        public bool? IsMachineTarget { get; set; }
+        public bool? IsPreflightOnly { get; set; }
+        public bool? NotifyUser { get; set; }
+        public bool? UserUIExperience { get; set; }
+        public bool? OverrideServiceWindow { get; set; }
+        public bool? RebootOutsideServiceWindow { get; set; }
+        public object? AppDTs { get; set; }
+        public long? ContentSize { get; set; }
+        public object? DeploymentReport { get; set; }
+        public object? EnforcePreference { get; set; }
+        public object? EstimatedInstallTime { get; set; }
+        public object? FileTypes { get; set; }
+        public bool? HighImpactDeployment { get; set; }
+        public string? InformativeUrl { get; set; }
+        public object? InProgressActions { get; set; }
+        public long? PercentComplete { get; set; }
         public DateTime? ReleaseDate { get; set; }
+        public string? SupersessionState { get; set; }
+        public object? Type { get; set; }
 
-        /// <summary>
-        /// Supersession state
-        /// </summary>
-        public string SupersessionState { get; set; } = "";
-
-        /// <summary>
-        /// Type
-        /// </summary>
-        public string Type { get; set; } = "";
-
-        /// <summary>
-        /// Icon (optional)
-        /// </summary>
+        /// <summary>Base64 icon. Only filled when asked for.</summary>
         public string? Icon { get; set; }
     }
+
+    public enum CCMApplicationAction { Install, Uninstall, Repair }
+
+    /// <summary>When the action may run. The numbers are what the client expects.</summary>
+    public enum CCMEnforcePreference : uint { Immediate = 0, NonBusinessHours = 1, AdminSchedule = 2 }
+
+    public enum CCMApplicationPriority { Foreground, High, Normal, Low }
 }

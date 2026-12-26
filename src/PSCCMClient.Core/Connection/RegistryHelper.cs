@@ -4,13 +4,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Management;
 
-namespace PSCCMClient.Core.Services.Infrastructure
+namespace PSCCMClient.Core.Connection
 {
     /// <summary>
     /// Registry access through WMI StdRegProv, as Get-CCMRegistryProperty and Set-CCMRegistryProperty do it.
     /// Failures throw. Null, or false from SetValue, only ever means that the value does not exist.
     /// </summary>
-    public static class RegistryHelper
+    internal static class RegistryHelper
     {
         private const string Namespace = "root\\default";
         private const string ClassName = "StdRegProv";
@@ -180,7 +180,7 @@ namespace PSCCMClient.Core.Services.Infrastructure
 
         private static void ThrowOnError(ManagementBaseObject result, string method, string hive, string subKey, string valueName)
         {
-            if (!WMIHelper.IsMethodCallSuccessful(result))
+            if (Convert.ToInt64(result["ReturnValue"]) != 0)
             {
                 throw new InvalidOperationException($"{method} failed for '{valueName}' under '{hive}\\{subKey}' with code {result["ReturnValue"]}.");
             }

@@ -3,12 +3,12 @@ using System;
 using System.Management;
 using System.Security;
 
-namespace PSCCMClient.Core.Services.Infrastructure
+namespace PSCCMClient.Core.Connection
 {
     /// <summary>
     /// Helper class for WMI operations with consistent local vs remote handling
     /// </summary>
-    public static class WMIHelper
+    internal static class WMIHelper
     {
         /// <summary>
         /// Creates connection options for WMI operations with optional credentials
@@ -119,27 +119,6 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
-        /// Executes a WMI query and returns the first result. Throws if the query fails.
-        /// </summary>
-        /// <param name="namespacePath">WMI namespace path</param>
-        /// <param name="query">WMI query</param>
-        /// <param name="username">Optional username for authentication</param>
-        /// <param name="password">Optional password for authentication</param>
-        /// <param name="domain">Optional domain for authentication</param>
-        /// <returns>First ManagementObject, or null if the query found nothing</returns>
-        public static ManagementObject? QueryFirstObject(string namespacePath, string query, string? username = null, SecureString? password = null, string? domain = null)
-        {
-            using var results = QueryObjects(namespacePath, query, username, password, domain);
-
-            foreach (ManagementObject obj in results)
-            {
-                return obj;
-            }
-
-            return null;
-        }
-
-        /// <summary>
         /// Executes a WMI query and returns all results
         /// </summary>
         /// <param name="namespacePath">WMI namespace path</param>
@@ -174,18 +153,6 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
-        /// Invokes a method on a WMI object instance
-        /// </summary>
-        /// <param name="wmiObject">WMI object instance</param>
-        /// <param name="methodName">Method name</param>
-        /// <param name="parameters">Method parameters (optional)</param>
-        /// <returns>Method output parameters</returns>
-        public static ManagementBaseObject? InvokeInstanceMethod(ManagementObject wmiObject, string methodName, ManagementBaseObject? parameters = null)
-        {
-            return wmiObject.InvokeMethod(methodName, parameters, null);
-        }
-
-        /// <summary>
         /// Gets method parameters for a WMI class method
         /// </summary>
         /// <param name="namespacePath">WMI namespace path</param>
@@ -200,39 +167,6 @@ namespace PSCCMClient.Core.Services.Infrastructure
             var scope = CreateManagementScope(namespacePath, username, password, domain);
             using var mgmtClass = new ManagementClass(scope, new ManagementPath(className), null);
             return mgmtClass.GetMethodParameters(methodName);
-        }
-
-        /// <summary>
-        /// Gets method parameters for a WMI instance method
-        /// </summary>
-        /// <param name="wmiObject">WMI object instance</param>
-        /// <param name="methodName">Method name</param>
-        /// <returns>Method parameters object</returns>
-        public static ManagementBaseObject GetInstanceMethodParameters(ManagementObject wmiObject, string methodName)
-        {
-            return wmiObject.GetMethodParameters(methodName);
-        }
-
-        /// <summary>
-        /// Checks if a WMI method returned success (ReturnValue = 0)
-        /// </summary>
-        /// <param name="result">Method result</param>
-        /// <returns>True if successful</returns>
-        public static bool IsMethodCallSuccessful(ManagementBaseObject? result)
-        {
-            // ReturnValue is a uint32 and may hold an HRESULT, which does not fit an int
-            return result != null && Convert.ToInt64(result["ReturnValue"] ?? -1) == 0;
-        }
-
-        /// <summary>
-        /// Checks if a WMI method invocation was successful by checking if result object exists
-        /// Used for methods that don't return meaningful ReturnValue (like TriggerSchedule, ResetPolicy)
-        /// </summary>
-        /// <param name="result">Method result</param>
-        /// <returns>True if invocation completed (result object exists)</returns>
-        public static bool IsMethodInvocationSuccessful(ManagementBaseObject? result)
-        {
-            return result != null;
         }
     }
 }

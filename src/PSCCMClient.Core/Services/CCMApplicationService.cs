@@ -1,320 +1,135 @@
 using System;
-using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Management;
-using System.Security;
+using System.Linq;
+using PSCCMClient.Core.Connection;
 using PSCCMClient.Core.Models;
-using PSCCMClient.Core.Services.Infrastructure;
-using PSCCMClient.Core.Interfaces;
 
 namespace PSCCMClient.Core.Services
 {
-    /// <summary>
-    /// Service for managing Configuration Manager applications
-    /// </summary>
-    public class CCMApplicationService : CCMServiceBase, ICCMApplicationService
+    /// <summary>Deployed applications.</summary>
+    public sealed class CCMApplicationService
     {
-        public CCMApplicationService(string computerName = ".") : base(computerName)
+        private static readonly string[] EvaluationStates =
         {
+            "No state information is available.",
+            "Application is enforced to desired/resolved state.",
+            "Application is not required on the client.",
+            "Application is available for enforcement (install or uninstall based on resolved state). Content may/may not have been downloaded.",
+            "Application last failed to enforce (install/uninstall).",
+            "Application is currently waiting for content download to complete.",
+            "Application is currently waiting for content download to complete.",
+            "Application is currently waiting for its dependencies to download.",
+            "Application is currently waiting for a service (maintenance) window.",
+            "Application is currently waiting for a previously pending reboot.",
+            "Application is currently waiting for serialized enforcement.",
+            "Application is currently enforcing dependencies.",
+            "Application is currently enforcing.",
+            "Application install/uninstall enforced and soft reboot is pending.",
+            "Application installed/uninstalled and hard reboot is pending.",
+            "Update is available but pending installation.",
+            "Application failed to evaluate.",
+            "Application is currently waiting for an active user session to enforce.",
+            "Application is currently waiting for all users to logoff.",
+            "Application is currently waiting for a user logon.",
+            "Application in progress, waiting for retry.",
+            "Application is waiting for presentation mode to be switched off.",
+            "Application is pre-downloading content (downloading outside of install job).",
+            "Application is pre-downloading dependent content (downloading outside of install job).",
+            "Application download failed (downloading during install job).",
+            "Application pre-downloading failed (downloading outside of install job).",
+            "Download success (downloading during install job).",
+            "Post-enforce evaluation.",
+            "Waiting for network connectivity.",
+        };
+
+        private readonly ICCMConnection _connection;
+
+        public CCMApplicationService(ICCMConnection connection) => _connection = connection;
+
+        /// <summary>
+        /// Gets applications whose name or ID is exactly one of the given ones (ignoring case), or all without filters.
+        /// </summary>
+        public IReadOnlyList<CCMApplication> GetApplications(IEnumerable<string>? names = null, IEnumerable<string>? ids = null, bool includeIcon = false)
+        {
+            var nameFilter = names == null ? null : new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            var idFilter = ids == null ? null : new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+
+            // CCM_Application does not support WHERE clauses, so filter here
+            return _connection.Query(CCMNamespaces.ClientSdk, "SELECT * FROM CCM_Application")
+                .Where(a => (nameFilter == null && idFilter == null)
+                    || nameFilter?.Contains(a.GetString("Name") ?? "") == true
+                    || idFilter?.Contains(a.GetString("Id") ?? "") == true)
+                .Select(a => Map(a, includeIcon))
+                .ToList();
         }
 
         /// <summary>
-        /// Creates a new CCMApplicationService with credential support
+        /// Asks the client to install, uninstall or repair an application. Returns once the client has accepted the
+        /// request, not when it is finished. Throws <see cref="CCMMethodException"/> if the client refuses it.
         /// </summary>
-        /// <param name="computerName">Computer name to connect to</param>
-        /// <param name="username">Username for authentication</param>
-        /// <param name="password">Password for authentication</param>
-        /// <param name="domain">Domain for authentication (optional)</param>
-        public CCMApplicationService(string computerName, string username, SecureString password, string? domain = null) 
-            : base(computerName, username, password, domain)
+        public void InvokeApplication(
+            CCMApplicationAction action,
+            string id,
+            string revision,
+            bool isMachineTarget,
+            CCMEnforcePreference enforcePreference = CCMEnforcePreference.Immediate,
+            CCMApplicationPriority priority = CCMApplicationPriority.High,
+            bool isRebootIfNeeded = false)
         {
-        }
-
-        /// <summary>
-        /// Gets all applications from the Configuration Manager client
-        /// </summary>
-        /// <returns>A collection of CCMApplication objects</returns>
-        public async Task<IEnumerable<CCMApplication>> GetApplicationsAsync()
-        {
-            return await Task.Run(() => GetApplications());
-        }
-
-        /// <summary>
-        /// Gets applications by name from the Configuration Manager client
-        /// </summary>
-        /// <param name="applicationName">The name of the application to search for</param>
-        /// <returns>A collection of CCMApplication objects matching the name</returns>
-        public async Task<IEnumerable<CCMApplication>> GetApplicationsByNameAsync(string applicationName)
-        {
-            return await Task.Run(() => GetApplicationsByName(applicationName));
-        }
-
-        /// <summary>
-        /// Gets all applications from the Configuration Manager client (synchronous)
-        /// </summary>
-        /// <returns>A collection of CCMApplication objects</returns>
-        public IEnumerable<CCMApplication> GetApplications()
-        {
-            var applications = new List<CCMApplication>();
-
-            try
+            var result = _connection.InvokeMethod(CCMNamespaces.ClientSdk, "CCM_Application", action.ToString(), new Dictionary<string, object?>
             {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                using var collection = QueryWMIObjects(namespacePath, "SELECT * FROM CCM_Application");
-
-                foreach (ManagementObject obj in collection)
-                {
-                    using (obj)
-                    {
-                        applications.Add(new CCMApplication
-                        {
-                            ComputerName = ActualComputerName,
-                            Name = obj["Name"]?.ToString() ?? "",
-                            FullName = obj["FullName"]?.ToString() ?? "",
-                            SoftwareVersion = obj["SoftwareVersion"]?.ToString() ?? "",
-                            Publisher = obj["Publisher"]?.ToString() ?? "",
-                            Description = obj["Description"]?.ToString() ?? "",
-                            Id = obj["Id"]?.ToString() ?? "",
-                            Revision = obj["Revision"]?.ToString() ?? "",
-                            EvaluationState = obj["EvaluationState"]?.ToString() ?? "",
-                            ErrorCode = obj["ErrorCode"]?.ToString() ?? "",
-                            AllowedActions = obj["AllowedActions"]?.ToString() ?? "",
-                            ResolvedState = obj["ResolvedState"]?.ToString() ?? "",
-                            InstallState = obj["InstallState"]?.ToString() ?? "",
-                            ApplicabilityState = obj["ApplicabilityState"]?.ToString() ?? "",
-                            ConfigureState = obj["ConfigureState"]?.ToString() ?? "",
-                            LastEvalTime = ConvertWmiDateTime(obj["LastEvalTime"]),
-                            LastInstallTime = ConvertWmiDateTime(obj["LastInstallTime"]),
-                            StartTime = ConvertWmiDateTime(obj["StartTime"]),
-                            Deadline = ConvertWmiDateTime(obj["Deadline"]),
-                            NextUserScheduledTime = ConvertWmiDateTime(obj["NextUserScheduledTime"]),
-                            IsMachineTarget = Convert.ToBoolean(obj["IsMachineTarget"] ?? false),
-                            IsPreflightOnly = Convert.ToBoolean(obj["IsPreflightOnly"] ?? false),
-                            NotifyUser = Convert.ToBoolean(obj["NotifyUser"] ?? false),
-                            UserUIExperience = Convert.ToBoolean(obj["UserUIExperience"] ?? false),
-                            OverrideServiceWindow = Convert.ToBoolean(obj["OverrideServiceWindow"] ?? false),
-                            RebootOutsideServiceWindow = Convert.ToBoolean(obj["RebootOutsideServiceWindow"] ?? false),
-                            AppDTs = obj["AppDTs"]?.ToString() ?? "",
-                            ContentSize = Convert.ToInt64(obj["ContentSize"] ?? 0),
-                            DeploymentReport = obj["DeploymentReport"]?.ToString() ?? "",
-                            EnforcePreference = obj["EnforcePreference"]?.ToString() ?? "",
-                            EstimatedInstallTime = Convert.ToInt32(obj["EstimatedInstallTime"] ?? 0),
-                            FileTypes = obj["FileTypes"]?.ToString() ?? "",
-                            HighImpactDeployment = Convert.ToBoolean(obj["HighImpactDeployment"] ?? false),
-                            InformativeUrl = obj["InformativeUrl"]?.ToString() ?? "",
-                            InProgressActions = obj["InProgressActions"]?.ToString() ?? "",
-                            PercentComplete = Convert.ToInt32(obj["PercentComplete"] ?? 0),
-                            ReleaseDate = ConvertWmiDateTime(obj["ReleaseDate"]),
-                            SupersessionState = obj["SupersessionState"]?.ToString() ?? "",
-                            Type = obj["Type"]?.ToString() ?? ""
-                        });
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException("retrieve applications", ex);
-            }
-
-            return applications;
+                ["ID"] = id,
+                ["Revision"] = revision,
+                ["IsMachineTarget"] = isMachineTarget,
+                ["EnforcePreference"] = (uint)enforcePreference,
+                ["Priority"] = priority.ToString(),
+                ["IsRebootIfNeeded"] = isRebootIfNeeded
+            });
+            CCMMethodException.ThrowIfFailed($"CCM_Application.{action}", result);
         }
 
-        /// <summary>
-        /// Gets applications by name from the Configuration Manager client (synchronous)
-        /// </summary>
-        /// <param name="applicationName">The name of the application to search for</param>
-        /// <returns>A collection of CCMApplication objects matching the name</returns>
-        public IEnumerable<CCMApplication> GetApplicationsByName(string applicationName)
+        private CCMApplication Map(CCMInstance source, bool includeIcon) => new CCMApplication
         {
-            if (string.IsNullOrWhiteSpace(applicationName))
-            {
-                throw new ArgumentException("Application name cannot be null or empty.", nameof(applicationName));
-            }
-
-            var applications = new List<CCMApplication>();
-
-            try
-            {
-                // It is not possible to filter on the CCM_Application class directly, so we retrieve all and filter in code with regex support
-                var allApplications = GetApplications();
-                foreach (var app in allApplications)
-                {
-                    if (System.Text.RegularExpressions.Regex.IsMatch(app.Name, applicationName, System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                    {
-                        applications.Add(app);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                throw CreateException($"retrieve applications by name '{applicationName}'", ex);
-            }
-
-            return applications;
-        }
-
-        /// <summary>
-        /// Installs an application on the Configuration Manager client
-        /// </summary>
-        /// <param name="applicationId">The ID of the application to install</param>
-        /// <param name="revision">The revision of the application</param>
-        /// <param name="isMachineTarget">Whether this is a machine-targeted application</param>
-        /// <param name="enforcePreference">When to enforce the installation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Installation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the installation was initiated successfully</returns>
-        public async Task<bool> InstallApplicationAsync(string applicationId, string revision, bool isMachineTarget = true, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            return await Task.Run(() => InstallApplication(applicationId, revision, isMachineTarget, enforcePreference, priority, isRebootIfNeeded));
-        }
-
-        /// <summary>
-        /// Installs an application on the Configuration Manager client (simplified overload)
-        /// This method requires getting the application first to obtain the revision
-        /// </summary>
-        /// <param name="application">The application object containing ID, revision, and machine target info</param>
-        /// <param name="enforcePreference">When to enforce the installation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Installation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the installation was initiated successfully</returns>
-        public async Task<bool> InstallApplicationAsync(CCMApplication application, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            return await InstallApplicationAsync(application.Id, application.Revision, application.IsMachineTarget, 
-                enforcePreference, priority, isRebootIfNeeded);
-        }
-
-        /// <summary>
-        /// Installs an application on the Configuration Manager client (synchronous)
-        /// </summary>
-        /// <param name="applicationId">The ID of the application to install</param>
-        /// <param name="revision">The revision of the application</param>
-        /// <param name="isMachineTarget">Whether this is a machine-targeted application</param>
-        /// <param name="enforcePreference">When to enforce the installation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Installation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the installation was initiated successfully</returns>
-        public bool InstallApplication(string applicationId, string revision, bool isMachineTarget = true, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                var inParams = GetWMIClassMethodParameters(namespacePath, "CCM_Application", "Install");
-                
-                inParams["ID"] = applicationId;
-                inParams["Revision"] = revision;
-                inParams["IsMachineTarget"] = isMachineTarget;
-                inParams["EnforcePreference"] = (uint)enforcePreference;
-                inParams["Priority"] = priority;
-                inParams["IsRebootIfNeeded"] = isRebootIfNeeded;
-
-                var outParams = InvokeWMIClassMethod(namespacePath, "CCM_Application", "Install", inParams);
-                return WMIHelper.IsMethodCallSuccessful(outParams);
-            }
-            catch (Exception ex)
-            {
-                throw CreateException($"install application {applicationId}", ex);
-            }
-        }
-
-        /// <summary>
-        /// Installs an application on the Configuration Manager client (simplified overload)
-        /// This method requires getting the application first to obtain the revision
-        /// </summary>
-        /// <param name="application">The application object containing ID, revision, and machine target info</param>
-        /// <param name="enforcePreference">When to enforce the installation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Installation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the installation was initiated successfully</returns>
-        public bool InstallApplication(CCMApplication application, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            return InstallApplication(application.Id, application.Revision, application.IsMachineTarget, 
-                enforcePreference, priority, isRebootIfNeeded);
-        }
-
-        /// <summary>
-        /// Uninstalls an application on the Configuration Manager client
-        /// </summary>
-        /// <param name="applicationId">The ID of the application to uninstall</param>
-        /// <param name="revision">The revision of the application</param>
-        /// <param name="isMachineTarget">Whether this is a machine-targeted application</param>
-        /// <param name="enforcePreference">When to enforce the uninstallation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Uninstallation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the uninstallation was initiated successfully</returns>
-        public async Task<bool> UninstallApplicationAsync(string applicationId, string revision, bool isMachineTarget = true, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            return await Task.Run(() => UninstallApplication(applicationId, revision, isMachineTarget, enforcePreference, priority, isRebootIfNeeded));
-        }
-
-        /// <summary>
-        /// Uninstalls an application on the Configuration Manager client (simplified overload)
-        /// This method requires getting the application first to obtain the revision
-        /// </summary>
-        /// <param name="application">The application object containing ID, revision, and machine target info</param>
-        /// <param name="enforcePreference">When to enforce the uninstallation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Uninstallation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the uninstallation was initiated successfully</returns>
-        public async Task<bool> UninstallApplicationAsync(CCMApplication application, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            return await UninstallApplicationAsync(application.Id, application.Revision, application.IsMachineTarget, 
-                enforcePreference, priority, isRebootIfNeeded);
-        }
-
-        /// <summary>
-        /// Uninstalls an application on the Configuration Manager client (synchronous)
-        /// </summary>
-        /// <param name="applicationId">The ID of the application to uninstall</param>
-        /// <param name="revision">The revision of the application</param>
-        /// <param name="isMachineTarget">Whether this is a machine-targeted application</param>
-        /// <param name="enforcePreference">When to enforce the uninstallation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Uninstallation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the uninstallation was initiated successfully</returns>
-        public bool UninstallApplication(string applicationId, string revision, bool isMachineTarget = true, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                var inParams = GetWMIClassMethodParameters(namespacePath, "CCM_Application", "Uninstall");
-                
-                inParams["ID"] = applicationId;
-                inParams["Revision"] = revision;
-                inParams["IsMachineTarget"] = isMachineTarget;
-                inParams["EnforcePreference"] = (uint)enforcePreference;
-                inParams["Priority"] = priority;
-                inParams["IsRebootIfNeeded"] = isRebootIfNeeded;
-
-                var outParams = InvokeWMIClassMethod(namespacePath, "CCM_Application", "Uninstall", inParams);
-                return WMIHelper.IsMethodCallSuccessful(outParams);
-            }
-            catch (Exception ex)
-            {
-                throw CreateException($"uninstall application {applicationId}", ex);
-            }
-        }
-
-        /// <summary>
-        /// Uninstalls an application on the Configuration Manager client (simplified overload)
-        /// This method requires getting the application first to obtain the revision
-        /// </summary>
-        /// <param name="application">The application object containing ID, revision, and machine target info</param>
-        /// <param name="enforcePreference">When to enforce the uninstallation (Immediate=0, NonBusinessHours=1, AdminSchedule=2)</param>
-        /// <param name="priority">Uninstallation priority (Foreground, High, Normal, Low)</param>
-        /// <param name="isRebootIfNeeded">Whether to allow reboot if needed</param>
-        /// <returns>True if the uninstallation was initiated successfully</returns>
-        public bool UninstallApplication(CCMApplication application, 
-            int enforcePreference = 0, string priority = "High", bool isRebootIfNeeded = false)
-        {
-            return UninstallApplication(application.Id, application.Revision, application.IsMachineTarget, 
-                enforcePreference, priority, isRebootIfNeeded);
-        }
+            ComputerName = _connection.ComputerName,
+            Name = source.GetString("Name"),
+            FullName = source.GetString("FullName"),
+            SoftwareVersion = source.GetString("SoftwareVersion"),
+            Publisher = source.GetString("Publisher"),
+            Description = source.GetString("Description"),
+            Id = source.GetString("Id"),
+            Revision = source.GetString("Revision"),
+            ErrorCode = source.GetInteger("ErrorCode"),
+            AllowedActions = source.GetStrings("AllowedActions"),
+            ResolvedState = source.GetString("ResolvedState"),
+            InstallState = source.GetString("InstallState"),
+            ApplicabilityState = source.GetString("ApplicabilityState"),
+            ConfigureState = source.GetString("ConfigureState"),
+            LastEvalTime = source.GetDate("LastEvalTime"),
+            LastInstallTime = source.GetDate("LastInstallTime"),
+            StartTime = source.GetDate("StartTime"),
+            Deadline = source.GetDate("Deadline"),
+            NextUserScheduledTime = source.GetDate("NextUserScheduledTime"),
+            IsMachineTarget = source.GetBoolean("IsMachineTarget"),
+            IsPreflightOnly = source.GetBoolean("IsPreflightOnly"),
+            NotifyUser = source.GetBoolean("NotifyUser"),
+            UserUIExperience = source.GetBoolean("UserUIExperience"),
+            OverrideServiceWindow = source.GetBoolean("OverrideServiceWindow"),
+            RebootOutsideServiceWindow = source.GetBoolean("RebootOutsideServiceWindow"),
+            AppDTs = source.Get("AppDTs"),
+            ContentSize = source.GetInteger("ContentSize"),
+            DeploymentReport = source.Get("DeploymentReport"),
+            EnforcePreference = source.Get("EnforcePreference"),
+            EstimatedInstallTime = source.Get("EstimatedInstallTime"),
+            FileTypes = source.Get("FileTypes"),
+            HighImpactDeployment = source.GetBoolean("HighImpactDeployment"),
+            InformativeUrl = source.GetString("InformativeUrl"),
+            InProgressActions = source.Get("InProgressActions"),
+            PercentComplete = source.GetInteger("PercentComplete"),
+            ReleaseDate = source.GetDate("ReleaseDate"),
+            SupersessionState = source.GetString("SupersessionState"),
+            Type = source.Get("Type"),
+            EvaluationState = CCMStates.Describe(source.GetInteger("EvaluationState"), EvaluationStates),
+            Icon = includeIcon ? source.GetString("Icon") : null
+        };
     }
 }

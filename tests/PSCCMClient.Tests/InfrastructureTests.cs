@@ -1,7 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
-using PSCCMClient.Core.Services.Infrastructure;
+using PSCCMClient.Core.Connection;
 using Xunit;
 
 namespace PSCCMClient.Tests
@@ -150,15 +151,21 @@ function New-Object { param($ComObject)
     $com | Add-Member ScriptMethod SetAssignedSite { }
     $com | Add-Member ScriptMethod Echo { ($args | ForEach-Object { if ($null -eq $_) { 'null' } else { $_.GetType().Name + '=' + $_ } }) -join '|' }
     $com | Add-Member ScriptMethod Number { 42 }
+    $inner = [pscustomobject]@{ Size = 1 }
+    $inner | Add-Member ScriptMethod Twice { param($n) 2 * $n }
+    $global:inner = $inner
+    $com | Add-Member ScriptMethod GetInner { $global:inner }
     $com | Add-Member ScriptMethod Fail { throw 'Zugriff verweigert ü' }
     $com
 }
 ";
 
-        private static object? Run(string method, params object?[] parameters)
+        private static object? Run(string method, params object?[] parameters) => Run(method, false, "", parameters);
+
+        private static object? Run(string method, bool setProperty, string after, object?[] parameters)
         {
             var pipeName = Guid.NewGuid().ToString();
-            var script = FakeCom + RemoteCOMHelper.BuildScript(pipeName, "Microsoft.SMS.Client", method, parameters, Timeout);
+            var script = FakeCom + RemoteCOMHelper.BuildScript(pipeName, "Microsoft.SMS.Client", method, parameters, Timeout, setProperty) + after;
             var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "powershell" : "pwsh", "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
             {
                 UseShellExecute = false
@@ -191,6 +198,27 @@ function New-Object { param($ComObject)
         {
             const string hostile = "it's \u2019; $(throw 'x') `n \" ü";
             Assert.Equal($"String={hostile}|Int32=1|Boolean=True|null", Run("Echo", hostile, 1, true, null));
+        }
+
+        [Fact]
+        public void Script_CallsMethodsOfReturnedObjects()
+        {
+            Assert.Equal(42, Run("GetInner.Twice", 21));
+        }
+
+        [Fact]
+        public void Script_SetsPropertiesOfReturnedObjects()
+        {
+            var file = System.IO.Path.GetTempFileName();
+            try
+            {
+                Assert.Null(Run("GetInner.Size", true, $"[IO.File]::WriteAllText('{file}', $global:inner.Size)", new object?[] { 5 }));
+                Assert.Equal("5", System.IO.File.ReadAllText(file));
+            }
+            finally
+            {
+                System.IO.File.Delete(file);
+            }
         }
 
         [Fact]
@@ -240,20 +268,48 @@ function New-Object { param($ComObject)
         }
     }
 
-    public class WMIHelperTests
+    public class CCMConnectionTests
     {
-        [WindowsFact]
-        public void QueryFirstObject_TellsNothingFoundFromFailure()
+        [Fact]
+        public void Query_WhenItFails_Throws()
         {
-            Assert.NotNull(WMIHelper.QueryFirstObject(@"root\cimv2", "SELECT Caption FROM Win32_OperatingSystem"));
-            Assert.Null(WMIHelper.QueryFirstObject(@"root\cimv2", "SELECT Name FROM Win32_Process WHERE ProcessId = 1"));
-            Assert.ThrowsAny<Exception>(() => WMIHelper.QueryFirstObject(@"root\cimv2", "SELECT * FROM NoSuchClass"));
+            Assert.ThrowsAny<Exception>(() => new CCMConnection("host.invalid").Query(@"root\ccm", "SELECT * FROM CCM_Client"));
         }
 
-        [Fact]
-        public void QueryFirstObject_WhenTheQueryFails_Throws()
+        [WindowsFact]
+        public void Query_ConvertsValuesAndTellsNothingFoundFromFailure()
         {
-            Assert.ThrowsAny<Exception>(() => WMIHelper.QueryFirstObject(@"\\host.invalid\root\ccm", "SELECT * FROM CCM_Client"));
+            var connection = new CCMConnection();
+            var system = Assert.Single(connection.Query(@"root\cimv2", "SELECT Caption, LastBootUpTime, MUILanguages FROM Win32_OperatingSystem"));
+            Assert.Contains("Windows", system.GetString("caption"));
+            Assert.InRange(system.GetDate("LastBootUpTime")!.Value, DateTime.Now.AddYears(-1), DateTime.Now);
+            Assert.NotEmpty(system.GetStrings("MUILanguages")!);
+            Assert.Empty(connection.Query(@"root\cimv2", "SELECT Name FROM Win32_Process WHERE ProcessId = 1"));
+            Assert.ThrowsAny<Exception>(() => connection.Query(@"root\cimv2", "SELECT * FROM NoSuchClass"));
+        }
+
+        [WindowsFact]
+        public void InvokeMethod_PassesArgumentsAndReturnsOutput()
+        {
+            var result = new CCMConnection().InvokeMethod(@"root\cimv2", "StdRegProv", "GetStringValue", new Dictionary<string, object?>
+            {
+                ["hDefKey"] = 0x80000002u,
+                ["sSubKeyName"] = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                ["sValueName"] = "ProductName"
+            });
+            Assert.Equal(0, result.GetInteger("ReturnValue"));
+            Assert.Contains("Windows", result.GetString("sValue"));
+        }
+
+        [WindowsFact]
+        public void Wql_QuotedTextMatchesLiterally()
+        {
+            // A backslash and a LIKE wildcard have to survive quoting
+            var connection = new CCMConnection();
+            var path = Environment.SystemDirectory + @"\kernel32.dll";
+            Assert.Single(connection.Query(@"root\cimv2", "SELECT Name FROM CIM_DataFile WHERE Name = " + Wql.Quote(path)));
+            Assert.Empty(connection.Query(@"root\cimv2", "SELECT Name FROM Win32_Service WHERE Name LIKE " + Wql.StartsWith("%")));
+            Assert.Empty(connection.Query(@"root\cimv2", "SELECT Name FROM Win32_Service WHERE Name = " + Wql.Quote("it's \\ \"x\"")));
         }
     }
 }

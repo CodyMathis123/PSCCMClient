@@ -10,7 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
-namespace PSCCMClient.Core.Services.Infrastructure
+namespace PSCCMClient.Core.Connection
 {
     /// <summary>
     /// Calls a COM method on a remote computer the way Invoke-CCMCommand does: Win32_Process.Create starts
@@ -18,7 +18,7 @@ namespace PSCCMClient.Core.Services.Infrastructure
     /// The target waits for the pipe connection before it calls the method, so if the pipe cannot be
     /// reached the method is not called. Only the connecting account may open the pipe.
     /// </summary>
-    public static class RemoteCOMHelper
+    internal static class RemoteCOMHelper
     {
         /// <summary>Same default as Invoke-CCMCommand</summary>
         internal const int DefaultTimeoutMilliseconds = 120000;
@@ -28,7 +28,7 @@ namespace PSCCMClient.Core.Services.Infrastructure
         /// </summary>
         /// <param name="target">Remote computer</param>
         /// <param name="progId">COM ProgID, such as "Microsoft.SMS.Client"</param>
-        /// <param name="methodName">Method to call</param>
+        /// <param name="methodName">Method to call. A dotted name calls the last method on what the methods before it return</param>
         /// <param name="parameters">Method parameters: strings, booleans, numbers or null</param>
         /// <param name="timeoutMilliseconds">Limit for the connection, and again for the result</param>
         /// <returns>The method's result, null if it returned nothing</returns>
@@ -43,21 +43,37 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
+        /// Sets a property on a remote computer. Names, limits and errors are as for <see cref="InvokeMethod"/>.
+        /// </summary>
+        public static void SetProperty(CCMTarget target, string progId, string propertyName, object? value,
+            int timeoutMilliseconds = DefaultTimeoutMilliseconds)
+        {
+            var pipeName = Guid.NewGuid().ToString();
+            StartPowerShell(target, BuildScript(pipeName, progId, propertyName, new[] { value }, timeoutMilliseconds, setProperty: true));
+            ParseResponse(ReadResponse(target, pipeName, timeoutMilliseconds));
+        }
+
+        /// <summary>
         /// Builds the script that runs on the target. It must run on Windows PowerShell 5.1.
         /// The branch without pipe security only serves the tests on other platforms.
         /// </summary>
-        internal static string BuildScript(string pipeName, string progId, string methodName, object?[]? parameters, int timeoutMilliseconds)
+        internal static string BuildScript(string pipeName, string progId, string methodName, object?[]? parameters, int timeoutMilliseconds,
+            bool setProperty = false)
         {
             if (!Regex.IsMatch(progId, @"\A[A-Za-z0-9_.]+\z"))
             {
                 throw new ArgumentException($"Invalid ProgID '{progId}'.", nameof(progId));
             }
-            if (!Regex.IsMatch(methodName, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
+            if (!Regex.IsMatch(methodName, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\z"))
             {
                 throw new ArgumentException($"Invalid method name '{methodName}'.", nameof(methodName));
             }
 
             var arguments = string.Join(", ", (parameters ?? Array.Empty<object?>()).Select(FormatParameter));
+
+            // A.B calls A() and then B on what it returns
+            var member = methodName.Replace(".", "().");
+            var call = setProperty ? $"$null; $com.{member} = {arguments}" : $"$com.{member}({arguments})";
 
             return $@"
 $ErrorActionPreference = 'Stop'
@@ -73,7 +89,7 @@ if (-not $wait.AsyncWaitHandle.WaitOne({timeoutMilliseconds})) {{ $pipe.Dispose(
 $pipe.EndWaitForConnection($wait)
 try {{
     $com = New-Object -ComObject '{progId}'
-    $value = $com.{methodName}({arguments})
+    $value = {call}
     if ($null -eq $value -or $value -is [System.DBNull]) {{ $kind = 'Null'; $text = '' }}
     else {{ $kind = $value.GetType().Name; $text = [Convert]::ToString($value, [cultureinfo]::InvariantCulture) }}
 }}
@@ -160,7 +176,7 @@ $pipe.Dispose()
                 + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
 
             using var result = WMIHelper.InvokeClassMethod(path, "Win32_Process", "Create", parameters, target.Username, target.Password, target.Domain);
-            if (!WMIHelper.IsMethodCallSuccessful(result))
+            if (result == null || Convert.ToInt64(result["ReturnValue"]) != 0)
             {
                 throw new InvalidOperationException($"Could not start PowerShell on {target.ComputerName}: Win32_Process.Create returned {result?["ReturnValue"] ?? "nothing"}.");
             }

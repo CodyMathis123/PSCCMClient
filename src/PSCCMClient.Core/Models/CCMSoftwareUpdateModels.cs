@@ -1,367 +1,117 @@
 using System;
+using System.Collections.Generic;
+using System.Xml;
+
 namespace PSCCMClient.Core.Models
 {
-    /// <summary>
-    /// Represents a software update from Configuration Manager
-    /// </summary>
+    /// <summary>A missing software update (CCM_SoftwareUpdate).</summary>
     public class CCMSoftwareUpdate
     {
-        /// <summary>
-        /// Computer name where the update was retrieved from
-        /// </summary>
         public string ComputerName { get; set; } = "";
-
-        /// <summary>
-        /// Article ID of the update
-        /// </summary>
-        public string ArticleID { get; set; } = "";
-
-        /// <summary>
-        /// Bulletin ID of the update
-        /// </summary>
-        public string BulletinID { get; set; } = "";
-
-        /// <summary>
-        /// Compliance state of the update
-        /// </summary>
-        public string ComplianceState { get; set; } = "";
-
-        /// <summary>
-        /// Content size in bytes
-        /// </summary>
-        public long ContentSize { get; set; }
-
-        /// <summary>
-        /// Deadline for the update
-        /// </summary>
+        public string? ArticleID { get; set; }
+        public string? BulletinID { get; set; }
+        public string? ComplianceState { get; set; }
+        public long? ContentSize { get; set; }
         public DateTime? Deadline { get; set; }
-
-        /// <summary>
-        /// Description of the update
-        /// </summary>
-        public string Description { get; set; } = "";
-
-        /// <summary>
-        /// Error code if any
-        /// </summary>
-        public int ErrorCode { get; set; }
-
-        /// <summary>
-        /// Evaluation state of the update
-        /// </summary>
-        public string EvaluationState { get; set; } = "";
-
-        /// <summary>
-        /// Whether this is an exclusive update
-        /// </summary>
-        public bool ExclusiveUpdate { get; set; }
-
-        /// <summary>
-        /// Full name of the update
-        /// </summary>
-        public string FullName { get; set; } = "";
-
-        /// <summary>
-        /// Whether this is an upgrade
-        /// </summary>
-        public bool IsUpgrade { get; set; }
-
-        /// <summary>
-        /// Maximum execution time in minutes
-        /// </summary>
-        public int MaxExecutionTime { get; set; }
-
-        /// <summary>
-        /// Name of the update
-        /// </summary>
-        public string Name { get; set; } = "";
-
-        /// <summary>
-        /// Next user scheduled time
-        /// </summary>
+        public string? Description { get; set; }
+        public long? ErrorCode { get; set; }
+        public string? EvaluationState { get; set; }
+        public bool? ExclusiveUpdate { get; set; }
+        public string? FullName { get; set; }
+        public bool? IsUpgrade { get; set; }
+        public long? MaxExecutionTime { get; set; }
+        public string? Name { get; set; }
         public DateTime? NextUserScheduledTime { get; set; }
-
-        /// <summary>
-        /// Whether to notify the user
-        /// </summary>
-        public bool NotifyUser { get; set; }
-
-        /// <summary>
-        /// Whether to override service windows
-        /// </summary>
-        public bool OverrideServiceWindows { get; set; }
-
-        /// <summary>
-        /// Percent complete
-        /// </summary>
-        public int PercentComplete { get; set; }
-
-        /// <summary>
-        /// Publisher of the update
-        /// </summary>
-        public string Publisher { get; set; } = "";
-
-        /// <summary>
-        /// Whether reboot is allowed outside service windows
-        /// </summary>
-        public bool RebootOutsideServiceWindows { get; set; }
-
-        /// <summary>
-        /// Restart deadline
-        /// </summary>
+        public bool? NotifyUser { get; set; }
+        public bool? OverrideServiceWindows { get; set; }
+        public long? PercentComplete { get; set; }
+        public string? Publisher { get; set; }
+        public bool? RebootOutsideServiceWindows { get; set; }
         public DateTime? RestartDeadline { get; set; }
-
-        /// <summary>
-        /// Start time of the update
-        /// </summary>
         public DateTime? StartTime { get; set; }
-
-        /// <summary>
-        /// Update identifier
-        /// </summary>
-        public string UpdateID { get; set; } = "";
-
-        /// <summary>
-        /// URL for more information
-        /// </summary>
-        public string URL { get; set; } = "";
-
-        /// <summary>
-        /// User UI experience setting
-        /// </summary>
-        public bool UserUIExperience { get; set; }
+        public string? UpdateID { get; set; }
+        public string? URL { get; set; }
+        public bool? UserUIExperience { get; set; }
     }
 
-    /// <summary>
-    /// Represents a software update group from Configuration Manager
-    /// </summary>
+    /// <summary>A deployed software update group (CCM_UpdateCIAssignment). Properties whose WMI type is not confirmed are <c>object</c> and hold the value as the client returns it.</summary>
     public class CCMSoftwareUpdateGroup
     {
-        /// <summary>
-        /// Computer name where the group was retrieved from
-        /// </summary>
         public string ComputerName { get; set; } = "";
+        public string? AssignmentName { get; set; }
+        public bool? AssignmentCompliance { get; set; }
+        public DateTime? StartTime { get; set; }
+        public DateTime? EnforcementDeadline { get; set; }
+        public object? UseGMTTimes { get; set; }
+        public object? NotifyUser { get; set; }
+        public object? OverrideServiceWindows { get; set; }
+        public object? RebootOutsideOfServiceWindows { get; set; }
+        public string? SuppressReboot { get; set; }
+        public string? UserUIExperience { get; set; }
+        public object? WoLEnabled { get; set; }
+        public object? AssignmentAction { get; set; }
+        public object? AssignmentFlags { get; set; }
+        public string? AssignmentID { get; set; }
+        public object? ConfigurationFlags { get; set; }
+        public object? DesiredConfigType { get; set; }
+        public object? DisableMomAlerts { get; set; }
+        public object? DPLocality { get; set; }
+        public DateTime? ExpirationTime { get; set; }
+        public object? LogComplianceToWinEvent { get; set; }
+        public object? NonComplianceCriticality { get; set; }
+        public object? PersistOnWriteFilterDevices { get; set; }
+        public object? RaiseMomAlertsOnFailure { get; set; }
+        public string? StateMessageVerbosity { get; set; }
+        public string? LimitStateMessageVerbosity { get; set; }
+        public string? UseBranchCache { get; set; }
+        public string? RequirePostRebootFullScan { get; set; }
+        public object? SendDetailedNonComplianceStatus { get; set; }
+        public object? SettingTypes { get; set; }
+        public object? SoftDeadlineEnabled { get; set; }
+        public object? StateMessagePriority { get; set; }
+        public DateTime? UpdateDeadline { get; set; }
+        public object? UseSiteEvaluation { get; set; }
+        public object? Reserved2 { get; set; }
+        public object? Reserved3 { get; set; }
+        public object? Reserved4 { get; set; }
 
-        /// <summary>
-        /// Name of the update group
-        /// </summary>
-        public string GroupName { get; set; } = "";
-
-        /// <summary>
-        /// Description of the update group
-        /// </summary>
-        public string Description { get; set; } = "";
-
-        /// <summary>
-        /// Number of updates in the group
-        /// </summary>
-        public int UpdateCount { get; set; }
+        /// <summary>The assigned configuration items, one CI element each.</summary>
+        public IReadOnlyList<XmlElement> AssignedCIs { get; set; } = Array.Empty<XmlElement>();
     }
 
-    /// <summary>
-    /// Represents software update settings from Configuration Manager
-    /// </summary>
+    /// <summary>Software update client settings (CCM_SoftwareUpdatesClientConfig). Properties whose WMI type is not confirmed are <c>object</c> and hold the value as the client returns it.</summary>
     public class CCMSoftwareUpdateSettings
     {
-        /// <summary>
-        /// Computer name where the settings were retrieved from
-        /// </summary>
         public string ComputerName { get; set; } = "";
-
-        /// <summary>
-        /// Component name
-        /// </summary>
-        public string ComponentName { get; set; } = "";
-
-        /// <summary>
-        /// Whether software updates are enabled
-        /// </summary>
-        public bool Enabled { get; set; }
-
-        /// <summary>
-        /// Whether Windows Update for Business is enabled
-        /// </summary>
-        public bool WUfBEnabled { get; set; }
-
-        /// <summary>
-        /// Whether third party updates are enabled
-        /// </summary>
-        public bool EnableThirdPartyUpdates { get; set; }
-
-        /// <summary>
-        /// Whether express updates are enabled
-        /// </summary>
-        public bool EnableExpressUpdates { get; set; }
-
-        /// <summary>
-        /// Service window management setting
-        /// </summary>
-        public bool ServiceWindowManagement { get; set; }
-
-        /// <summary>
-        /// Reminder interval
-        /// </summary>
-        public int ReminderInterval { get; set; }
-
-        /// <summary>
-        /// Day reminder interval
-        /// </summary>
-        public int DayReminderInterval { get; set; }
-
-        /// <summary>
-        /// Hour reminder interval
-        /// </summary>
-        public int HourReminderInterval { get; set; }
-
-        /// <summary>
-        /// Assignment batching timeout
-        /// </summary>
-        public int AssignmentBatchingTimeout { get; set; }
-
-        /// <summary>
-        /// Branding subtitle
-        /// </summary>
-        public string BrandingSubTitle { get; set; } = "";
-
-        /// <summary>
-        /// Branding title
-        /// </summary>
-        public string BrandingTitle { get; set; } = "";
-
-        /// <summary>
-        /// Content download timeout
-        /// </summary>
-        public int ContentDownloadTimeout { get; set; }
-
-        /// <summary>
-        /// Content location timeout
-        /// </summary>
-        public int ContentLocationTimeout { get; set; }
-
-        /// <summary>
-        /// Dynamic update option
-        /// </summary>
-        public int DynamicUpdateOption { get; set; }
-
-        /// <summary>
-        /// Express updates port
-        /// </summary>
-        public int ExpressUpdatesPort { get; set; }
-
-        /// <summary>
-        /// Express version
-        /// </summary>
-        public int ExpressVersion { get; set; }
-
-        /// <summary>
-        /// Group policy notification timeout
-        /// </summary>
-        public int GroupPolicyNotificationTimeout { get; set; }
-
-        /// <summary>
-        /// Maximum scan retry count
-        /// </summary>
-        public int MaxScanRetryCount { get; set; }
-
-        /// <summary>
-        /// NEO priority option
-        /// </summary>
-        public int NEOPriorityOption { get; set; }
-
-        /// <summary>
-        /// Per DP inactivity timeout
-        /// </summary>
-        public int PerDPInactivityTimeout { get; set; }
-
-        /// <summary>
-        /// Scan retry delay
-        /// </summary>
-        public int ScanRetryDelay { get; set; }
-
-        /// <summary>
-        /// Site settings key
-        /// </summary>
-        public int SiteSettingsKey { get; set; }
-
-        /// <summary>
-        /// Total inactivity timeout
-        /// </summary>
-        public int TotalInactivityTimeout { get; set; }
-
-        /// <summary>
-        /// User job per DP inactivity timeout
-        /// </summary>
-        public int UserJobPerDPInactivityTimeout { get; set; }
-
-        /// <summary>
-        /// User job total inactivity timeout
-        /// </summary>
-        public int UserJobTotalInactivityTimeout { get; set; }
-
-        /// <summary>
-        /// WSUS location timeout
-        /// </summary>
-        public int WSUSLocationTimeout { get; set; }
-
-        /// <summary>
-        /// Reserved field 1
-        /// </summary>
-        public string Reserved1 { get; set; } = "";
-
-        /// <summary>
-        /// Reserved field 2
-        /// </summary>
-        public string Reserved2 { get; set; } = "";
-
-        /// <summary>
-        /// Reserved field 3
-        /// </summary>
-        public string Reserved3 { get; set; } = "";
-
-        // Legacy properties for compatibility
-        /// <summary>
-        /// WSUS location server
-        /// </summary>
-        public string WSUSLocationServer { get; set; } = "";
-
-        /// <summary>
-        /// WSUS location server port
-        /// </summary>
-        public int WSUSLocationServerPort { get; set; }
-
-        /// <summary>
-        /// WSUS status server
-        /// </summary>
-        public string WSUSStatusServer { get; set; } = "";
-
-        /// <summary>
-        /// WSUS status server port
-        /// </summary>
-        public int WSUSStatusServerPort { get; set; }
-
-        /// <summary>
-        /// Group policy refresh delay
-        /// </summary>
-        public int GroupPolicyRefreshDelay { get; set; }
-
-        /// <summary>
-        /// Scan suppression setting
-        /// </summary>
-        public bool ScanSuppression { get; set; }
-
-        /// <summary>
-        /// Compliance evaluation schedule
-        /// </summary>
-        public string ComplianceEvaluationSchedule { get; set; } = "";
-
-        /// <summary>
-        /// Scheduled installation day (0-7, where 0=everyday, 1=Sunday, etc.)
-        /// </summary>
-        public int ScheduledInstallationDay { get; set; }
-
-        /// <summary>
-        /// Scheduled installation time (in hours)
-        /// </summary>
-        public int ScheduledInstallationTime { get; set; }
+        public string? ComponentName { get; set; }
+        public object? Enabled { get; set; }
+        public object? WUfBEnabled { get; set; }
+        public object? EnableThirdPartyUpdates { get; set; }
+        public object? EnableExpressUpdates { get; set; }
+        public object? ServiceWindowManagement { get; set; }
+        public object? ReminderInterval { get; set; }
+        public object? DayReminderInterval { get; set; }
+        public object? HourReminderInterval { get; set; }
+        public object? AssignmentBatchingTimeout { get; set; }
+        public string? BrandingSubTitle { get; set; }
+        public string? BrandingTitle { get; set; }
+        public object? ContentDownloadTimeout { get; set; }
+        public object? ContentLocationTimeout { get; set; }
+        public object? DynamicUpdateOption { get; set; }
+        public object? ExpressUpdatesPort { get; set; }
+        public object? ExpressVersion { get; set; }
+        public object? GroupPolicyNotificationTimeout { get; set; }
+        public object? MaxScanRetryCount { get; set; }
+        public object? NEOPriorityOption { get; set; }
+        public object? PerDPInactivityTimeout { get; set; }
+        public object? ScanRetryDelay { get; set; }
+        public object? SiteSettingsKey { get; set; }
+        public object? TotalInactivityTimeout { get; set; }
+        public object? UserJobPerDPInactivityTimeout { get; set; }
+        public object? UserJobTotalInactivityTimeout { get; set; }
+        public object? WSUSLocationTimeout { get; set; }
+        public object? Reserved1 { get; set; }
+        public object? Reserved2 { get; set; }
+        public object? Reserved3 { get; set; }
     }
 }
