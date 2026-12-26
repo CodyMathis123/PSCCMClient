@@ -37,7 +37,7 @@ namespace PSCCMClient.Tests
             service.Should().NotBeNull();
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetClientInfoAsync_WithConfigMgrClient_ReturnsClientInfo()
         {
             // Arrange
@@ -80,7 +80,7 @@ namespace PSCCMClient.Tests
             }
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetClientVersionAsync_WithConfigMgrClient_ReturnsVersionString()
         {
             // Arrange
@@ -98,7 +98,7 @@ namespace PSCCMClient.Tests
             }
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetClientDirectoryAsync_WithConfigMgrClient_ReturnsDirectoryPath()
         {
             // Arrange
@@ -116,7 +116,7 @@ namespace PSCCMClient.Tests
             }
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetPrimaryUserAsync_WithConfigMgrClient_ReturnsUserName()
         {
             // Arrange
@@ -130,7 +130,7 @@ namespace PSCCMClient.Tests
             // Primary user might be empty, but shouldn't throw
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetExecStartupTimeAsync_WithConfigMgrClient_ReturnsDateTime()
         {
             // Arrange
@@ -144,7 +144,7 @@ namespace PSCCMClient.Tests
             // but it shouldn't throw an exception
         }
 
-        [Fact]
+        [LiveFact]
         public async Task IsClientOnInternetAsync_WithConfigMgrClient_ReturnsBoolean()
         {
             // Arrange
@@ -158,7 +158,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Fact]
+        [LiveFact]
         public async Task IsClientAlwaysOnInternetAsync_WithConfigMgrClient_ReturnsBoolean()
         {
             // Arrange
@@ -172,7 +172,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task SetClientAlwaysOnInternetAsync_WithValidInput_ReturnsBoolean(bool alwaysOnInternet)
@@ -191,7 +191,7 @@ namespace PSCCMClient.Tests
             await service.SetClientAlwaysOnInternetAsync(false);
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetLastHeartbeatAsync_WithConfigMgrClient_ReturnsInventoryInfo()
         {
             // Arrange
@@ -204,7 +204,7 @@ namespace PSCCMClient.Tests
             // Might be null if no heartbeat has occurred, but shouldn't throw
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetLastHardwareInventoryAsync_WithConfigMgrClient_ReturnsInventoryInfo()
         {
             // Arrange
@@ -217,7 +217,7 @@ namespace PSCCMClient.Tests
             // Might be null if no hardware inventory has occurred, but shouldn't throw
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetLastSoftwareInventoryAsync_WithConfigMgrClient_ReturnsInventoryInfo()
         {
             // Arrange
@@ -231,7 +231,7 @@ namespace PSCCMClient.Tests
         }
 
         // Synchronous method tests - these mirror the async tests
-        [Fact]
+        [LiveFact]
         public void GetClientInfo_WithConfigMgrClient_ReturnsClientInfo()
         {
             // Arrange
@@ -245,7 +245,7 @@ namespace PSCCMClient.Tests
             result.ComputerName.Should().NotBeNullOrEmpty();
         }
 
-        [Fact]
+        [LiveFact]
         public void GetClientVersion_WithConfigMgrClient_ReturnsVersionString()
         {
             // Arrange
@@ -263,7 +263,7 @@ namespace PSCCMClient.Tests
             }
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData(true)]
         [InlineData(false)]
         public void SetClientAlwaysOnInternet_WithValidInput_ReturnsBoolean(bool alwaysOnInternet)

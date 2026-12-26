@@ -79,7 +79,7 @@ namespace PSCCMClient.Tests
             client.SoftwareUpdates.Should().BeAssignableTo<ICCMSoftwareUpdateService>();
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task InvokeHardwareInventoryAsync_WithDefaultParameters_CallsService()
         {
             // Arrange
@@ -93,7 +93,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task InvokeHardwareInventoryAsync_WithFullInventoryFlag_CallsCorrectAction(bool fullInventory)
@@ -109,7 +109,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task InvokeSoftwareInventoryAsync_CallsService()
         {
             // Arrange
@@ -123,7 +123,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task InvokeUpdateScanAsync_CallsService()
         {
             // Arrange
@@ -137,7 +137,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task InvokeMachinePolicyAsync_CallsService()
         {
             // Arrange

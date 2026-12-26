@@ -38,7 +38,7 @@ namespace PSCCMClient.Tests
             service.Should().NotBeNull();
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData(ClientAction.HardwareInventory)]
         [InlineData(ClientAction.SoftwareInventory)]
         [InlineData(ClientAction.UpdateScan)]
@@ -56,7 +56,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task InvokeClientActionsAsync_WithMultipleActions_ReturnsDictionary()
         {
             // Arrange
@@ -72,7 +72,7 @@ namespace PSCCMClient.Tests
             result.Should().HaveCount(2);
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData("{00000000-0000-0000-0000-000000000021}")]
         [InlineData("{00000000-0000-0000-0000-000000000108}")]
         public async Task TriggerScheduleAsync_WithValidScheduleIds_ReturnsBoolean(string scheduleId)
@@ -91,25 +91,23 @@ namespace PSCCMClient.Tests
         [Theory]
         [InlineData("")]
         [InlineData(null)]
-        [InlineData("invalid-guid")]
-        public async Task TriggerScheduleAsync_WithInvalidScheduleIds_ThrowsException(string? scheduleId)
+        public async Task TriggerScheduleAsync_WithEmptyScheduleId_ThrowsArgumentException(string? scheduleId)
         {
-            // Arrange
             var service = new CCMClientActionService(".");
 
-            // Act & Assert
-            if (string.IsNullOrEmpty(scheduleId))
-            {
-                await Assert.ThrowsAsync<ArgumentException>(() => service.TriggerScheduleAsync(scheduleId!));
-            }
-            else
-            {
-                // Invalid GUID should result in InvalidOperationException from WMI
-                await Assert.ThrowsAsync<InvalidOperationException>(() => service.TriggerScheduleAsync(scheduleId));
-            }
+            await Assert.ThrowsAsync<ArgumentException>(() => service.TriggerScheduleAsync(scheduleId!));
         }
 
-        [Fact]
+        [LiveFact]
+        public async Task TriggerScheduleAsync_WithMalformedScheduleId_ThrowsInvalidOperation()
+        {
+            var service = new CCMClientActionService(".");
+
+            // The rejection comes from WMI, so this is only meaningful against a real client
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.TriggerScheduleAsync("invalid-guid"));
+        }
+
+        [LiveMutatingFact]
         public async Task ResetPolicyAsync_WithDefaultType_ReturnsBoolean()
         {
             // Arrange
@@ -123,7 +121,7 @@ namespace PSCCMClient.Tests
             Assert.True(result == true || result == false);
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData("Reset")]
         [InlineData("Purge")]
         public async Task ResetPolicyAsync_WithSpecificTypes_ReturnsBoolean(string resetType)

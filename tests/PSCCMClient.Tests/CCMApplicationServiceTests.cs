@@ -50,7 +50,7 @@ namespace PSCCMClient.Tests
             service.Should().NotBeNull();
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetApplicationsAsync_WithConfigMgrClient_ReturnsApplicationCollection()
         {
             // Arrange
@@ -65,7 +65,7 @@ namespace PSCCMClient.Tests
             // Applications might be empty but shouldn't throw
         }
 
-        [Fact]
+        [LiveFact]
         public async Task GetApplicationsByNameAsync_WithValidInput_ReturnsApplications()
         {
             // Arrange
@@ -96,7 +96,7 @@ namespace PSCCMClient.Tests
             await Assert.ThrowsAsync<ArgumentException>(() => service.GetApplicationsByNameAsync(appName!));
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task InstallApplicationAsync_WithValidParameters_ReturnsBoolean()
         {
             // Arrange
@@ -118,7 +118,7 @@ namespace PSCCMClient.Tests
             }
         }
 
-        [Theory]
+        [LiveMutatingTheory]
         [InlineData(null, "1.0")]
         [InlineData("", "1.0")]
         [InlineData("app-id", null)]
@@ -138,7 +138,7 @@ namespace PSCCMClient.Tests
             }
         }
 
-        [Fact]
+        [LiveMutatingFact]
         public async Task UninstallApplicationAsync_WithValidParameters_ReturnsBoolean()
         {
             // Arrange
