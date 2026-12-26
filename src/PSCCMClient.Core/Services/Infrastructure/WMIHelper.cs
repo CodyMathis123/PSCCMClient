@@ -19,35 +19,27 @@ namespace PSCCMClient.Core.Services.Infrastructure
         /// <returns>ConnectionOptions object</returns>
         public static ConnectionOptions CreateConnectionOptions(string? username = null, SecureString? password = null, string? domain = null)
         {
-            var options = new ConnectionOptions();
-            
+            // The remote DCOM defaults are too weak for some ConfigMgr namespaces, with or without credentials
+            var options = new ConnectionOptions
+            {
+                EnablePrivileges = true,
+                Authentication = AuthenticationLevel.PacketPrivacy,
+                Impersonation = ImpersonationLevel.Impersonate
+            };
+
             if (!string.IsNullOrEmpty(username))
             {
                 options.Username = username;
-                
-                if (password != null)
-                {
-                    var ptr = System.Runtime.InteropServices.Marshal.SecureStringToBSTR(password);
-                    try
-                    {
-                        options.SecurePassword = password;
-                    }
-                    finally
-                    {
-                        System.Runtime.InteropServices.Marshal.ZeroFreeBSTR(ptr);
-                    }
-                }
-                
+                options.SecurePassword = password;
+
                 if (!string.IsNullOrEmpty(domain))
                 {
+                    // WMI rejects a domain in both the username and the authority
+                    options.Username = CCMTarget.SplitUsername(username!, domain).User;
                     options.Authority = $"ntlmdomain:{domain}";
                 }
-                
-                options.EnablePrivileges = true;
-                options.Authentication = AuthenticationLevel.PacketPrivacy;
-                options.Impersonation = ImpersonationLevel.Impersonate;
             }
-            
+
             return options;
         }
 
@@ -63,7 +55,8 @@ namespace PSCCMClient.Core.Services.Infrastructure
         {
             var scope = new ManagementScope(namespacePath);
             
-            if (!string.IsNullOrEmpty(username))
+            // WMI rejects explicit credentials, and needs no options, for local connections
+            if (namespacePath.StartsWith(@"\\", StringComparison.Ordinal))
             {
                 scope.Options = CreateConnectionOptions(username, password, domain);
             }
@@ -126,30 +119,21 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
-        /// Executes a WMI query and returns the first result
+        /// Executes a WMI query and returns the first result. Throws if the query fails.
         /// </summary>
         /// <param name="namespacePath">WMI namespace path</param>
         /// <param name="query">WMI query</param>
         /// <param name="username">Optional username for authentication</param>
         /// <param name="password">Optional password for authentication</param>
         /// <param name="domain">Optional domain for authentication</param>
-        /// <returns>First ManagementObject or null</returns>
+        /// <returns>First ManagementObject, or null if the query found nothing</returns>
         public static ManagementObject? QueryFirstObject(string namespacePath, string query, string? username = null, SecureString? password = null, string? domain = null)
         {
-            try
-            {
-                var scope = CreateManagementScope(namespacePath, username, password, domain);
-                using var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(query));
-                using var results = searcher.Get();
+            using var results = QueryObjects(namespacePath, query, username, password, domain);
 
-                foreach (ManagementObject obj in results)
-                {
-                    return obj;
-                }
-            }
-            catch
+            foreach (ManagementObject obj in results)
             {
-                // Return null on any error
+                return obj;
             }
 
             return null;
@@ -236,7 +220,8 @@ namespace PSCCMClient.Core.Services.Infrastructure
         /// <returns>True if successful</returns>
         public static bool IsMethodCallSuccessful(ManagementBaseObject? result)
         {
-            return result != null && Convert.ToInt32(result["ReturnValue"] ?? -1) == 0;
+            // ReturnValue is a uint32 and may hold an HRESULT, which does not fit an int
+            return result != null && Convert.ToInt64(result["ReturnValue"] ?? -1) == 0;
         }
 
         /// <summary>

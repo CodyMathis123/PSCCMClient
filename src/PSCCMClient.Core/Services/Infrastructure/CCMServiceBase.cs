@@ -32,14 +32,19 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
+        /// The target computer with its credentials, for the registry and remote COM helpers
+        /// </summary>
+        protected CCMTarget Target => new CCMTarget(_computerName, _username, _password, _domain);
+
+        /// <summary>
         /// Determines if the target computer is the local machine
         /// </summary>
         protected bool IsLocalComputer => WMIHelper.IsLocalComputer(_computerName);
 
         /// <summary>
-        /// Gets the actual computer name (converts "." to actual machine name)
+        /// Gets the actual computer name (converts "." and "localhost" to the machine name)
         /// </summary>
-        protected string ActualComputerName => _computerName == "." ? Environment.MachineName : _computerName;
+        protected string ActualComputerName => IsLocalComputer ? Environment.MachineName : _computerName;
 
         /// <summary>
         /// Gets the appropriate WMI namespace path for local or remote operations
@@ -84,6 +89,18 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
+        /// Gets the input parameters object for a WMI class method, using the service's credentials
+        /// </summary>
+        /// <param name="namespacePath">WMI namespace path</param>
+        /// <param name="className">WMI class name</param>
+        /// <param name="methodName">Method name</param>
+        /// <returns>Method parameters object</returns>
+        protected ManagementBaseObject GetWMIClassMethodParameters(string namespacePath, string className, string methodName)
+        {
+            return WMIHelper.GetClassMethodParameters(namespacePath, className, methodName, _username, _password, _domain);
+        }
+
+        /// <summary>
         /// Invokes a WMI class method (static method on the class)
         /// </summary>
         /// <param name="namespacePath">WMI namespace path</param>
@@ -109,78 +126,44 @@ namespace PSCCMClient.Core.Services.Infrastructure
         }
 
         /// <summary>
-        /// Safely invokes a COM object method - automatically handles local vs remote execution
+        /// Calls a COM method, in this process for the local machine or through PowerShell on a remote one.
+        /// Returning without an exception means that the method succeeded.
         /// </summary>
         /// <param name="progId">COM object ProgID</param>
         /// <param name="methodName">Method name</param>
         /// <param name="parameters">Method parameters</param>
-        /// <returns>Method result or null</returns>
-        protected object? InvokeCOMMethod(string progId, string methodName, params object[] parameters)
+        /// <returns>Method result, null if the method returns nothing</returns>
+        protected object? InvokeCOMMethod(string progId, string methodName, params object?[] parameters)
         {
-            if (IsLocalComputer)
-            {
-                // Local COM execution
-                return COMHelper.InvokeMethod(progId, methodName, parameters);
-            }
-            else
-            {
-                // Remote execution via PowerShell
-                return RemoteCOMHelper.InvokeMethod(_computerName, progId, methodName, parameters, _username, _password, _domain);
-            }
+            return IsLocalComputer
+                ? COMHelper.InvokeMethod(progId, methodName, parameters)
+                : RemoteCOMHelper.InvokeMethod(Target, progId, methodName, parameters);
         }
 
         /// <summary>
-        /// Safely invokes a COM object method returning a boolean result - automatically handles local vs remote execution
+        /// Calls a COM method that answers a yes/no question. Not for setters: those return nothing.
         /// </summary>
         /// <param name="progId">COM object ProgID</param>
         /// <param name="methodName">Method name</param>
         /// <param name="parameters">Method parameters</param>
-        /// <returns>True if successful, false otherwise</returns>
-        protected bool InvokeCOMMethodBool(string progId, string methodName, params object[] parameters)
+        /// <returns>The method's answer</returns>
+        protected bool InvokeCOMMethodBool(string progId, string methodName, params object?[] parameters)
         {
-            try
-            {
-                if (IsLocalComputer)
-                {
-                    var result = COMHelper.InvokeMethod(progId, methodName, parameters);
-                    return Convert.ToBoolean(result ?? false);
-                }
-                else
-                {
-                    return RemoteCOMHelper.InvokeMethodBool(_computerName, progId, methodName, parameters, _username, _password, _domain);
-                }
-            }
-            catch
-            {
-                return false;
-            }
+            var result = InvokeCOMMethod(progId, methodName, parameters)
+                ?? throw new InvalidOperationException($"COM method '{methodName}' returned no value.");
+            return Convert.ToBoolean(result);
         }
 
         /// <summary>
-        /// Safely invokes a COM object method returning a string result - automatically handles local vs remote execution
+        /// Calls a COM method that returns text
         /// </summary>
         /// <param name="progId">COM object ProgID</param>
         /// <param name="methodName">Method name</param>
         /// <param name="parameters">Method parameters</param>
-        /// <returns>Method result as string or empty string</returns>
-        protected string InvokeCOMMethodString(string progId, string methodName, params object[] parameters)
+        /// <returns>The text, empty if the method returned nothing</returns>
+        protected string InvokeCOMMethodString(string progId, string methodName, params object?[] parameters)
         {
-            try
-            {
-                if (IsLocalComputer)
-                {
-                    var result = COMHelper.InvokeMethod(progId, methodName, parameters);
-                    return result?.ToString() ?? "";
-                }
-                else
-                {
-                    return RemoteCOMHelper.InvokeMethodString(_computerName, progId, methodName, parameters, _username, _password, _domain);
-                }
-            }
-            catch
-            {
-                return "";
-            }
+            return InvokeCOMMethod(progId, methodName, parameters)?.ToString() ?? "";
         }
 
         /// <summary>

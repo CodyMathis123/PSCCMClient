@@ -125,7 +125,7 @@ namespace PSCCMClient.Core.Services
                     }
 
                     var outParams = obj.InvokeMethod("TriggerEvaluation", inParams, null);
-                    return Convert.ToInt32(outParams["ReturnValue"]) == 0;
+                    return WMIHelper.IsMethodCallSuccessful(outParams);
                 }
             }
             catch (Exception ex)

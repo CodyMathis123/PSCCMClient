@@ -201,7 +201,7 @@ namespace PSCCMClient.Core.Services
             try
             {
                 var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                var inParams = WMIHelper.GetClassMethodParameters(namespacePath, "CCM_Application", "Install");
+                var inParams = GetWMIClassMethodParameters(namespacePath, "CCM_Application", "Install");
                 
                 inParams["ID"] = applicationId;
                 inParams["Revision"] = revision;
@@ -283,7 +283,7 @@ namespace PSCCMClient.Core.Services
             try
             {
                 var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                var inParams = WMIHelper.GetClassMethodParameters(namespacePath, "CCM_Application", "Uninstall");
+                var inParams = GetWMIClassMethodParameters(namespacePath, "CCM_Application", "Uninstall");
                 
                 inParams["ID"] = applicationId;
                 inParams["Revision"] = revision;

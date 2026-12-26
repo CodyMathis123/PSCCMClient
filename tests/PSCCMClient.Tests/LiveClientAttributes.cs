@@ -23,6 +23,12 @@ namespace PSCCMClient.Tests
                 : "Changes ConfigMgr client state. Set PSCCM_LIVE_MUTATING=1 on a disposable client");
     }
 
+    /// <summary>Test that needs Windows but no ConfigMgr client. Runs in CI, so it must clean up after itself.</summary>
+    public sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute() { Skip = OperatingSystem.IsWindows() ? null : "Requires Windows"; }
+    }
+
     /// <summary>Read-only test against a real client.</summary>
     public sealed class LiveFactAttribute : FactAttribute
     {

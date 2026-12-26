@@ -46,24 +46,16 @@ namespace PSCCMClient.Core.Services
         {
             try
             {
-                var namespacePath = GetNamespacePath("root\\CCM");
-                var obj = QueryFirstWMIObject(namespacePath, "SELECT * FROM CCM_Client");
-                
-                if (obj != null)
+                return new CCMSite
                 {
-                    return new CCMSite
-                    {
-                        ComputerName = ActualComputerName,
-                        SiteCode = obj["ClientSite"]?.ToString() ?? ""
-                    };
-                }
+                    ComputerName = ActualComputerName,
+                    SiteCode = InvokeCOMMethodString(COMHelper.ProgIds.SMSClient, "GetAssignedSite")
+                };
             }
             catch (Exception ex)
             {
                 throw CreateException("retrieve site", ex);
             }
-
-            return null;
         }
 
         /// <summary>
@@ -86,7 +78,9 @@ namespace PSCCMClient.Core.Services
             try
             {
                 // Use COM method like PowerShell module does: (New-Object -ComObject Microsoft.SMS.Client).SetAssignedSite
-                return InvokeCOMMethodBool(COMHelper.ProgIds.SMSClient, "SetAssignedSite", siteCode, 0);
+                // It returns nothing useful: not throwing is success
+                InvokeCOMMethod(COMHelper.ProgIds.SMSClient, "SetAssignedSite", siteCode, 0);
+                return true;
             }
             catch (Exception ex)
             {
@@ -153,7 +147,9 @@ namespace PSCCMClient.Core.Services
             try
             {
                 // Use COM method like PowerShell module does: (New-Object -ComObject Microsoft.SMS.Client).SetCurrentManagementPoint
-                return InvokeCOMMethodBool(COMHelper.ProgIds.SMSClient, "SetCurrentManagementPoint", managementPoint, 1);
+                // It returns nothing useful: not throwing is success
+                InvokeCOMMethod(COMHelper.ProgIds.SMSClient, "SetCurrentManagementPoint", managementPoint, 1);
+                return true;
             }
             catch (Exception ex)
             {
@@ -251,22 +247,13 @@ namespace PSCCMClient.Core.Services
         {
             try
             {
-                var namespacePath = GetNamespacePath("root\\CCM");
-                var obj = QueryFirstWMIObject(namespacePath, "SELECT * FROM CCM_Client");
-                
-                if (obj != null)
-                {
-                    obj["DNSSuffix"] = dnsSuffix;
-                    obj.Put();
-                    return true;
-                }
+                InvokeCOMMethod(COMHelper.ProgIds.SMSClient, "SetDNSSuffix", dnsSuffix);
+                return true;
             }
             catch (Exception ex)
             {
                 throw CreateException($"set DNS suffix '{dnsSuffix}'", ex);
             }
-
-            return false;
         }
 
         /// <summary>
@@ -344,12 +331,14 @@ namespace PSCCMClient.Core.Services
                 // Set DWORD value "ClientAlwaysOnInternet" in "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CCM\Security"
                 uint enablement = alwaysOnInternet ? 1u : 0u;
                 
-                return RegistryHelper.SetDWORDValue(
-                    _computerName,
+                return RegistryHelper.SetValue(
+                    Target,
                     "HKEY_LOCAL_MACHINE",
                     "SOFTWARE\\Microsoft\\CCM\\Security",
                     "ClientAlwaysOnInternet",
-                    enablement
+                    enablement,
+                    "DWORD",
+                    force: true
                 );
             }
             catch (Exception ex)

@@ -135,7 +135,7 @@ namespace PSCCMClient.Core.Services
             try
             {
                 var namespacePath = GetNamespacePath("root\\CCM\\ClientSDK");
-                var parameters = WMIHelper.GetClassMethodParameters(namespacePath, "CCM_ProgramsManager", "ExecuteProgram");
+                var parameters = GetWMIClassMethodParameters(namespacePath, "CCM_ProgramsManager", "ExecuteProgram");
                 
                 parameters["PackageID"] = packageId;
                 parameters["ProgramID"] = programName;

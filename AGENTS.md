@@ -6,13 +6,23 @@ The project is moving from a script module to a compiled one, in three layers:
 
 | Layer | Path | State |
 |---|---|---|
-| Script module, v0.3.2 | `Source/` | Shipping. **The behavioural source of truth.** |
+| Script module, v0.3.2 | `Source/` | Shipping. The reference for what works against a ConfigMgr client. |
 | C# library | `src/PSCCMClient.Core` | Ported but not verified. See `dev/PARITY.md` for what is wrong. |
 | C# binary PowerShell module that consumes the library | does not exist yet | The goal. |
 
 The library holds all ConfigMgr logic. Cmdlets, once they exist, only bind parameters, handle the
 pipeline and `ShouldProcess`, and write objects and errors. They keep the script module's function
 names, aliases, parameter names and output property names, so existing scripts keep working.
+
+## Design freedom
+
+The current design, in PowerShell and C#, is not fixed. Improve it where that helps maintainability, security,
+quality or usability: merge duplicate services, reshape models and interfaces, replace weak mechanisms. The C#
+library is unreleased, so breaking its API is fine. Two things still hold:
+
+- **ConfigMgr facts come from the PowerShell** (namespaces, classes, methods, registry paths) or a real client.
+- **Changes that script users would notice** (names, parameters, output, defaults) need a reason. Record them in
+  `dev/PARITY.md` and tell the user.
 
 ## Validate
 
@@ -23,9 +33,10 @@ pwsh scripts/validate.ps1     # build + xUnit + Pester, runs offline on any OS, 
 Needs the .NET 8 SDK and Pester 5. CI (`.github/workflows/validate.yml`) runs the same script on Linux and Windows.
 Single parts: `dotnet test --filter <name>`, `Invoke-Pester tests/PowerShell`.
 
-A green run proves that the code compiles and the offline logic works. It proves nothing about WMI, COM
-or the registry: `System.Management` throws `PlatformNotSupportedException` off Windows. Never report a
+A green run off Windows proves that the code compiles and the offline logic works. It proves nothing about WMI,
+COM or the registry: `System.Management` throws `PlatformNotSupportedException` off Windows. Never report a
 WMI-backed change as verified on the strength of offline tests. Say "needs live check".
+Tests marked `[WindowsFact]` cover WMI, COM and registry plumbing without a ConfigMgr client, and run in Windows CI.
 
 ## Live tests
 
@@ -49,7 +60,10 @@ never plain `[Fact]`. The `live-validate` skill has the procedure.
   "did not throw and returned an object". Installs and registry writes do return a real code: check it.
 - `Microsoft.SMS.Client` is local COM only. For remote targets PowerShell runs code on the target and
   returns the result through a named pipe (`Invoke-CCMCommand`).
-- Every service supports credentials for remote targets and must pass them to everything it calls.
+- Every service supports credentials for remote targets. Go through the `CCMServiceBase` methods and pass `Target`
+  to `RegistryHelper`: they carry the credentials. Do not call `WMIHelper` queries or methods from a service.
+- The helpers throw on failure. `null` means "does not exist"; `RegistryHelper.SetValue` returns false only when the
+  value does not exist and `force` is off. For COM setters use `InvokeCOMMethod`: not throwing is success.
 - `Core` targets `net8.0` and `net48` (Windows PowerShell 5.1). `net48` compiles as C# 8: no records,
   `init`, file-scoped namespaces or implicit usings.
 - Update the function's row in `dev/PARITY.md` in the same change. The `port-function` skill has the steps.

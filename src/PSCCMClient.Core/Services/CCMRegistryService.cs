@@ -52,7 +52,7 @@ namespace PSCCMClient.Core.Services
         {
             try
             {
-                var value = RegistryHelper.GetValue(_computerName, hive, subKey, valueName);
+                var value = RegistryHelper.GetValue(Target, hive, subKey, valueName);
                 if (value != null)
                 {
                     // Determine value type based on the actual type returned
@@ -96,11 +96,12 @@ namespace PSCCMClient.Core.Services
         /// <param name="subKey">Registry subkey path</param>
         /// <param name="valueName">Value name</param>
         /// <param name="value">Value to set</param>
-        /// <param name="valueType">Value type (String, DWORD, etc.)</param>
-        /// <returns>True if successful</returns>
-        public async Task<bool> SetRegistryPropertyAsync(string hive, string subKey, string valueName, object value, string valueType = "String")
+        /// <param name="valueType">String, ExpandedString, Binary, DWORD, MultiString or QWORD</param>
+        /// <param name="force">Create the value if it does not exist</param>
+        /// <returns>True if written, false if the value does not exist and force is false</returns>
+        public async Task<bool> SetRegistryPropertyAsync(string hive, string subKey, string valueName, object value, string valueType = "String", bool force = false)
         {
-            return await Task.Run(() => SetRegistryProperty(hive, subKey, valueName, value, valueType));
+            return await Task.Run(() => SetRegistryProperty(hive, subKey, valueName, value, valueType, force));
         }
 
         /// <summary>
@@ -110,18 +111,14 @@ namespace PSCCMClient.Core.Services
         /// <param name="subKey">Registry subkey path</param>
         /// <param name="valueName">Value name</param>
         /// <param name="value">Value to set</param>
-        /// <param name="valueType">Value type (String, DWORD, etc.)</param>
-        /// <returns>True if successful</returns>
-        public bool SetRegistryProperty(string hive, string subKey, string valueName, object value, string valueType = "String")
+        /// <param name="valueType">String, ExpandedString, Binary, DWORD, MultiString or QWORD</param>
+        /// <param name="force">Create the value if it does not exist</param>
+        /// <returns>True if written, false if the value does not exist and force is false</returns>
+        public bool SetRegistryProperty(string hive, string subKey, string valueName, object value, string valueType = "String", bool force = false)
         {
             try
             {
-                return valueType.ToUpper() switch
-                {
-                    "STRING" => RegistryHelper.SetStringValue(_computerName, hive, subKey, valueName, value.ToString() ?? ""),
-                    "DWORD" => RegistryHelper.SetDWORDValue(_computerName, hive, subKey, valueName, Convert.ToUInt32(value)),
-                    _ => RegistryHelper.SetStringValue(_computerName, hive, subKey, valueName, value.ToString() ?? "")
-                };
+                return RegistryHelper.SetValue(Target, hive, subKey, valueName, value, valueType, force);
             }
             catch (Exception ex)
             {
@@ -187,7 +184,7 @@ namespace PSCCMClient.Core.Services
             try
             {
                 var namespacePath = GetNamespacePath("root\\CCM");
-                var inParams = WMIHelper.GetClassMethodParameters(namespacePath, "SMS_Client", "SetClientProvisioningMode");
+                var inParams = GetWMIClassMethodParameters(namespacePath, "SMS_Client", "SetClientProvisioningMode");
                 inParams["bEnable"] = enabled;
 
                 var outParams = InvokeWMIClassMethod(namespacePath, "SMS_Client", "SetClientProvisioningMode", inParams);

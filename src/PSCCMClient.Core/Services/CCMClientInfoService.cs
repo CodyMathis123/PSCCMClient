@@ -48,85 +48,74 @@ namespace PSCCMClient.Core.Services
         {
             var clientInfo = new CCMClientInfo
             {
-                ComputerName = ActualComputerName
+                ComputerName = ActualComputerName,
+                // First and unguarded: without it the computer or the client is unreachable
+                ClientVersion = GetClientVersion()
             };
 
-            try
+            // Like Get-CCMClientInfo, one part that fails does not lose the others
+            void Read(string part, Action read)
             {
-                // Get site code
-                clientInfo.SiteCode = GetSiteCode();
+                try
+                {
+                    read();
+                }
+                catch (Exception ex)
+                {
+                    clientInfo.Errors[part] = ex.Message;
+                }
+            }
 
-                // Get management point info
-                clientInfo.CurrentManagementPoint = GetCurrentManagementPoint();
-                clientInfo.CurrentSoftwareUpdatePoint = GetCurrentSoftwareUpdatePoint();
-
-                // Get cache info
+            Read("Site", () => clientInfo.SiteCode = GetSiteCode());
+            Read("ManagementPoint", () => clientInfo.CurrentManagementPoint = GetCurrentManagementPoint());
+            Read("SoftwareUpdatePoint", () => clientInfo.CurrentSoftwareUpdatePoint = GetCurrentSoftwareUpdatePoint());
+            Read("Cache", () =>
+            {
                 var cacheInfo = GetCacheInfo();
-                if (cacheInfo != null)
-                {
-                    clientInfo.CacheLocation = cacheInfo.Location;
-                    clientInfo.CacheSize = cacheInfo.Size;
-                }
-
-                // Get client directory
-                clientInfo.ClientDirectory = GetClientDirectory();
-
-                // Get DNS suffix
-                clientInfo.DNSSuffix = GetDNSSuffix();
-
-                // Get GUID info
-                var guidInfo = GetGuidInfo();
-                if (guidInfo != null)
-                {
-                    clientInfo.GUID = guidInfo.GUID;
-                    clientInfo.ClientGUIDChangeDate = guidInfo.ClientGUIDChangeDate;
-                    clientInfo.PreviousGUID = guidInfo.PreviousGUID;
-                }
-
-                // Get client version
-                clientInfo.ClientVersion = GetClientVersion();
-
-                // Get inventory dates
-                var heartbeat = GetLastHeartbeat();
-                if (heartbeat != null)
-                {
-                    clientInfo.DDRLastCycleStartedDate = heartbeat.LastCycleStartedDate;
-                    clientInfo.DDRLastReportDate = heartbeat.LastReportDate;
-                }
-
-                var hwInventory = GetLastHardwareInventory();
-                if (hwInventory != null)
-                {
-                    clientInfo.HINVLastCycleStartedDate = hwInventory.LastCycleStartedDate;
-                    clientInfo.HINVLastReportDate = hwInventory.LastReportDate;
-                }
-
-                var swInventory = GetLastSoftwareInventory();
-                if (swInventory != null)
-                {
-                    clientInfo.SINVLastCycleStartedDate = swInventory.LastCycleStartedDate;
-                    clientInfo.SINVLastReportDate = swInventory.LastReportDate;
-                }
-
-                // Get logging configuration
-                var logConfig = GetLoggingConfiguration();
-                if (logConfig != null)
-                {
-                    clientInfo.LogDirectory = logConfig.LogDirectory;
-                    clientInfo.LogMaxSize = logConfig.LogMaxSize;
-                    clientInfo.LogMaxHistory = logConfig.LogMaxHistory;
-                    clientInfo.LogLevel = logConfig.LogLevel;
-                    clientInfo.LogEnabled = logConfig.LogEnabled;
-                }
-
-                // Get internet configuration
-                clientInfo.IsClientOnInternet = TestIsClientOnInternet();
-                clientInfo.IsClientAlwaysOnInternet = TestIsClientAlwaysOnInternet();
-            }
-            catch (Exception ex)
+                clientInfo.CacheLocation = cacheInfo?.Location ?? "";
+                clientInfo.CacheSize = cacheInfo?.Size ?? 0;
+            });
+            Read("ClientDirectory", () => clientInfo.ClientDirectory = GetClientDirectory());
+            Read("DNSSuffix", () => clientInfo.DNSSuffix = GetDNSSuffix());
+            Read("GUID", () =>
             {
-                throw new InvalidOperationException($"Failed to retrieve client info from {_computerName}: {ex.Message}", ex);
-            }
+                var guidInfo = GetGuidInfo();
+                clientInfo.GUID = guidInfo?.GUID ?? "";
+                clientInfo.ClientGUIDChangeDate = guidInfo?.ClientGUIDChangeDate;
+                clientInfo.PreviousGUID = guidInfo?.PreviousGUID ?? "";
+            });
+            Read("Heartbeat", () =>
+            {
+                var heartbeat = GetLastHeartbeat();
+                clientInfo.DDRLastCycleStartedDate = heartbeat?.LastCycleStartedDate;
+                clientInfo.DDRLastReportDate = heartbeat?.LastReportDate;
+            });
+            Read("HardwareInventory", () =>
+            {
+                var inventory = GetLastHardwareInventory();
+                clientInfo.HINVLastCycleStartedDate = inventory?.LastCycleStartedDate;
+                clientInfo.HINVLastReportDate = inventory?.LastReportDate;
+            });
+            Read("SoftwareInventory", () =>
+            {
+                var inventory = GetLastSoftwareInventory();
+                clientInfo.SINVLastCycleStartedDate = inventory?.LastCycleStartedDate;
+                clientInfo.SINVLastReportDate = inventory?.LastReportDate;
+            });
+            Read("Logging", () =>
+            {
+                var logging = GetLoggingConfiguration();
+                if (logging != null)
+                {
+                    clientInfo.LogDirectory = logging.LogDirectory;
+                    clientInfo.LogMaxSize = logging.LogMaxSize;
+                    clientInfo.LogMaxHistory = logging.LogMaxHistory;
+                    clientInfo.LogLevel = logging.LogLevel;
+                    clientInfo.LogEnabled = logging.LogEnabled;
+                }
+            });
+            Read("ClientOnInternet", () => clientInfo.IsClientOnInternet = TestIsClientOnInternet());
+            Read("ClientAlwaysOnInternet", () => clientInfo.IsClientAlwaysOnInternet = TestIsClientAlwaysOnInternet());
 
             return clientInfo;
         }
@@ -179,25 +168,18 @@ namespace PSCCMClient.Core.Services
         {
             try
             {
-                var registryService = new CCMRegistryService(_computerName);
-                var registryProperty = registryService.GetRegistryProperty(
+                var value = RegistryHelper.GetValue(
+                    Target,
                     "HKEY_LOCAL_MACHINE",
                     "SOFTWARE\\Microsoft\\SMS\\Client\\Configuration\\Client Properties",
                     "Local SMS Path");
 
-                if (registryProperty?.Value != null && !string.IsNullOrWhiteSpace(registryProperty.Value?.ToString()))
-                {
-                    return registryProperty.Value.ToString()?.TrimEnd('\\') ?? "";
-                }
+                return value?.ToString()?.TrimEnd('\\') ?? "";
             }
             catch (Exception ex)
             {
-                // For debugging: let's see what the actual error is
-                System.Diagnostics.Debug.WriteLine($"Registry access error: {ex.Message}");
-                throw new InvalidOperationException($"Failed to retrieve client directory from {_computerName}: {ex.Message}", ex);
+                throw CreateException("retrieve client directory", ex);
             }
-
-            return "";
         }
 
         /// <summary>
@@ -276,178 +258,61 @@ namespace PSCCMClient.Core.Services
 
         private string GetSiteCode()
         {
-            try
-            {
-                // First try COM object approach (like PowerShell for local calls)
-                if (_computerName == "." || _computerName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
-                {
-                    try
-                    {
-                        var comType = Type.GetTypeFromProgID("Microsoft.SMS.Client");
-                        if (comType != null)
-                        {
-                            var smsClient = Activator.CreateInstance(comType);
-                            var result = smsClient?.GetType().InvokeMember("GetAssignedSite", 
-                                System.Reflection.BindingFlags.InvokeMethod, null, smsClient, null);
-                            return result?.ToString() ?? "";
-                        }
-                    }
-                    catch
-                    {
-                        // Fall back to WMI
-                    }
-                }
-
-                // Fallback to WMI approach
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT * FROM CCM_Client");
-                if (obj != null)
-                {
-                    return obj["ClientSite"]?.ToString() ?? "";
-                }
-            }
-            catch { }
-            return "";
+            return InvokeCOMMethodString(COMHelper.ProgIds.SMSClient, "GetAssignedSite");
         }
 
         private string GetCurrentManagementPoint()
         {
-            try
-            {
-                // Use query like PowerShell: 'SELECT CurrentManagementPoint FROM SMS_Authority'
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT CurrentManagementPoint FROM SMS_Authority");
-                if (obj != null)
-                {
-                    return obj["CurrentManagementPoint"]?.ToString() ?? "";
-                }
-            }
-            catch { }
-            return "";
+            // Same query as Get-CCMCurrentManagementPoint
+            var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT CurrentManagementPoint FROM SMS_Authority");
+            return obj?["CurrentManagementPoint"]?.ToString() ?? "";
         }
 
         private string GetCurrentSoftwareUpdatePoint()
         {
-            try
-            {
-                // Use query like PowerShell: 'SELECT ContentLocation FROM CCM_UpdateSource'
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\ccm\\SoftwareUpdates\\WUAHandler"), "SELECT ContentLocation FROM CCM_UpdateSource");
-                if (obj != null)
-                {
-                    return obj["ContentLocation"]?.ToString() ?? "";
-                }
-            }
-            catch { }
-            return "";
+            // Same query as Get-CCMCurrentSoftwareUpdatePoint
+            var obj = QueryFirstWMIObject(GetNamespacePath("root\\ccm\\SoftwareUpdates\\WUAHandler"), "SELECT ContentLocation FROM CCM_UpdateSource");
+            return obj?["ContentLocation"]?.ToString() ?? "";
         }
 
         private CCMCacheInfo? GetCacheInfo()
         {
-            try
+            var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM\\SoftMgmtAgent"), "SELECT * FROM CacheConfig");
+            return obj == null ? null : new CCMCacheInfo
             {
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM\\SoftMgmtAgent"), "SELECT * FROM CacheConfig");
-                if (obj != null)
-                {
-                    return new CCMCacheInfo
-                    {
-                        Location = obj["Location"]?.ToString() ?? "",
-                        Size = Convert.ToInt32(obj["Size"] ?? 0)
-                    };
-                }
-            }
-            catch { }
-            return null;
+                Location = obj["Location"]?.ToString() ?? "",
+                Size = Convert.ToInt32(obj["Size"] ?? 0)
+            };
         }
 
         private string GetDNSSuffix()
         {
-            try
-            {
-                // First try COM object approach (like PowerShell for local calls)
-                if (_computerName == "." || _computerName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
-                {
-                    try
-                    {
-                        var comType = Type.GetTypeFromProgID("Microsoft.SMS.Client");
-                        if (comType != null)
-                        {
-                            var smsClient = Activator.CreateInstance(comType);
-                            var result = smsClient?.GetType().InvokeMember("GetDNSSuffix", 
-                                System.Reflection.BindingFlags.InvokeMethod, null, smsClient, null);
-                            return result?.ToString() ?? "";
-                        }
-                    }
-                    catch
-                    {
-                        // Fall back to WMI
-                    }
-                }
-
-                // Fallback to WMI approach
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT * FROM CCM_Client");
-                if (obj != null)
-                {
-                    return obj["DNSSuffix"]?.ToString() ?? "";
-                }
-            }
-            catch { }
-            return "";
+            return InvokeCOMMethodString(COMHelper.ProgIds.SMSClient, "GetDNSSuffix");
         }
 
         private CCMGuidInfo? GetGuidInfo()
         {
-            try
+            // Same query as Get-CCMGUID
+            var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT ClientID, ClientIDChangeDate, PreviousClientID FROM CCM_Client");
+            return obj == null ? null : new CCMGuidInfo
             {
-                // Use query like PowerShell: 'SELECT ClientID, ClientIDChangeDate, PreviousClientID FROM CCM_Client'
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT ClientID, ClientIDChangeDate, PreviousClientID FROM CCM_Client");
-                if (obj != null)
-                {
-                    return new CCMGuidInfo
-                    {
-                        GUID = obj["ClientID"]?.ToString() ?? "",
-                        ClientGUIDChangeDate = obj["ClientIDChangeDate"] as DateTime?,
-                        PreviousGUID = obj["PreviousClientID"]?.ToString() ?? ""
-                    };
-                }
-            }
-            catch { }
-            return null;
+                GUID = obj["ClientID"]?.ToString() ?? "",
+                ClientGUIDChangeDate = obj["ClientIDChangeDate"] as DateTime?,
+                PreviousGUID = obj["PreviousClientID"]?.ToString() ?? ""
+            };
         }
 
         private CCMLoggingConfiguration? GetLoggingConfiguration()
         {
-            try
+            var obj = QueryFirstWMIObject(GetNamespacePath("root\\ccm\\policy\\machine\\actualconfig"), "SELECT * FROM CCM_Logging_GlobalConfiguration");
+            return obj == null ? null : new CCMLoggingConfiguration
             {
-                // Use correct namespace like PowerShell: 'root\ccm\policy\machine\actualconfig'
-                var obj = QueryFirstWMIObject(GetNamespacePath("root\\ccm\\policy\\machine\\actualconfig"), "SELECT * FROM CCM_Logging_GlobalConfiguration");
-                if (obj != null)
-                {
-                    var config = new CCMLoggingConfiguration
-                    {
-                        LogMaxSize = Convert.ToInt32(obj["LogMaxSize"] ?? 0),
-                        LogMaxHistory = Convert.ToInt32(obj["LogMaxHistory"] ?? 0),
-                        LogLevel = Convert.ToInt32(obj["LogLevel"] ?? 0),
-                        LogEnabled = Convert.ToBoolean(obj["LogEnabled"] ?? false)
-                    };
-
-                    // Get log directory from registry like PowerShell does
-                    try
-                    {
-                        var registryService = new CCMRegistryService(_computerName);
-                        var logDirProperty = registryService.GetRegistryProperty(
-                            "HKEY_LOCAL_MACHINE",
-                            "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global",
-                            "LogDirectory");
-                        config.LogDirectory = logDirProperty?.Value?.ToString() ?? "";
-                    }
-                    catch
-                    {
-                        config.LogDirectory = "";
-                    }
-
-                    return config;
-                }
-            }
-            catch { }
-            return null;
+                LogDirectory = RegistryHelper.GetValue(Target, "HKEY_LOCAL_MACHINE", "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogDirectory")?.ToString() ?? "",
+                LogMaxSize = Convert.ToInt32(obj["LogMaxSize"] ?? 0),
+                LogMaxHistory = Convert.ToInt32(obj["LogMaxHistory"] ?? 0),
+                LogLevel = Convert.ToInt32(obj["LogLevel"] ?? 0),
+                LogEnabled = Convert.ToBoolean(obj["LogEnabled"] ?? false)
+            };
         }
 
         /// <summary>
@@ -465,7 +330,14 @@ namespace PSCCMClient.Core.Services
         /// <returns>True if client is on internet</returns>
         public bool IsClientOnInternet()
         {
-            return TestIsClientOnInternet();
+            try
+            {
+                return TestIsClientOnInternet();
+            }
+            catch (Exception ex)
+            {
+                throw CreateException("test if client is on internet", ex);
+            }
         }
 
         /// <summary>
@@ -483,7 +355,14 @@ namespace PSCCMClient.Core.Services
         /// <returns>True if client is always on internet</returns>
         public bool IsClientAlwaysOnInternet()
         {
-            return TestIsClientAlwaysOnInternet();
+            try
+            {
+                return TestIsClientAlwaysOnInternet();
+            }
+            catch (Exception ex)
+            {
+                throw CreateException("test if client is always on internet", ex);
+            }
         }
 
         /// <summary>
@@ -509,12 +388,14 @@ namespace PSCCMClient.Core.Services
                 // Set DWORD value "ClientAlwaysOnInternet" in "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CCM\Security"
                 uint enablement = alwaysOnInternet ? 1u : 0u;
                 
-                return RegistryHelper.SetDWORDValue(
-                    _computerName,
+                return RegistryHelper.SetValue(
+                    Target,
                     "HKEY_LOCAL_MACHINE",
                     "SOFTWARE\\Microsoft\\CCM\\Security",
                     "ClientAlwaysOnInternet",
-                    enablement
+                    enablement,
+                    "DWORD",
+                    force: true
                 );
             }
             catch (Exception ex)
@@ -627,62 +508,12 @@ namespace PSCCMClient.Core.Services
 
         private bool TestIsClientOnInternet()
         {
-            try
-            {
-                // For local operations, use COM object like PowerShell does
-                if (IsLocalComputer)
-                {
-                    try
-                    {
-                        var result = InvokeCOMMethod(COMHelper.ProgIds.SMSClient, "IsClientOnInternet");
-                        return Convert.ToBoolean(result ?? false);
-                    }
-                    catch
-                    {
-                        // Fall through to WMI if COM failed
-                    }
-                }
-
-                // WMI fallback for remote or when COM fails
-                var wmiObject = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT * FROM CCM_ClientUtilities");
-                if (wmiObject != null)
-                {
-                    var methodParams = WMIHelper.GetInstanceMethodParameters(wmiObject, "DetermineIfClientIsOnInternet");
-                    var result = InvokeWMIInstanceMethod(wmiObject, "DetermineIfClientIsOnInternet", methodParams);
-                    return Convert.ToBoolean(result?["ClientIsOnInternet"] ?? false);
-                }
-            }
-            catch { }
-            return false;
+            return InvokeCOMMethodBool(COMHelper.ProgIds.SMSClient, "IsClientOnInternet");
         }
 
         private bool TestIsClientAlwaysOnInternet()
         {
-            try
-            {
-                // For local operations, use COM object like PowerShell does
-                if (IsLocalComputer)
-                {
-                    try
-                    {
-                        var result = InvokeCOMMethod(COMHelper.ProgIds.SMSClient, "IsClientAlwaysOnInternet");
-                        return Convert.ToBoolean(result ?? false);
-                    }
-                    catch
-                    {
-                        // Fall through to WMI if COM failed
-                    }
-                }
-
-                // WMI fallback for remote operations
-                var wmiObject = QueryFirstWMIObject(GetNamespacePath("root\\CCM"), "SELECT AlwaysInternet FROM CCM_Client");
-                if (wmiObject != null)
-                {
-                    return Convert.ToBoolean(wmiObject["AlwaysInternet"] ?? false);
-                }
-            }
-            catch { }
-            return false;
+            return InvokeCOMMethodBool(COMHelper.ProgIds.SMSClient, "IsClientAlwaysOnInternet");
         }
     }
 }

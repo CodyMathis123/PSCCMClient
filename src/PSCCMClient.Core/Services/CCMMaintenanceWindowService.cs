@@ -208,20 +208,8 @@ namespace PSCCMClient.Core.Services
 
         private string GetTimeZone()
         {
-            try
-            {
-                using var results = QueryWMIObjects("root\\cimv2", "SELECT Caption FROM Win32_TimeZone");
-                foreach (ManagementObject obj in results)
-                {
-                    return obj["Caption"]?.ToString() ?? "";
-                }
-            }
-            catch
-            {
-                // Fallback to local time zone if WMI query fails
-                return TimeZoneInfo.Local.DisplayName;
-            }
-            return "";
+            var timeZone = QueryFirstWMIObject(GetNamespacePath("root\\cimv2"), "SELECT Caption FROM Win32_TimeZone");
+            return timeZone?["Caption"]?.ToString() ?? "";
         }
 
         private static string GetDurationDescription(int durationInSeconds)

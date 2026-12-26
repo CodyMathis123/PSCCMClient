@@ -53,19 +53,9 @@ namespace PSCCMClient.Core.Services
 
                 foreach (ManagementObject obj in results)
                 {
-                    // Get LogDirectory from registry like PowerShell does
-                    var logDirectory = "";
-                    try
-                    {
-                        var registryResult = RegistryHelper.GetStringValue(_computerName, "HKEY_LOCAL_MACHINE", 
-                            "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogDirectory");
-                        logDirectory = registryResult ?? "";
-                    }
-                    catch
-                    {
-                        // If registry read fails, fallback to empty string
-                        logDirectory = "";
-                    }
+                    // Get-CCMLoggingConfiguration takes this one from the registry
+                    var logDirectory = RegistryHelper.GetValue(Target, "HKEY_LOCAL_MACHINE",
+                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogDirectory")?.ToString() ?? "";
 
                     return new CCMLoggingConfiguration
                     {
@@ -114,22 +104,22 @@ namespace PSCCMClient.Core.Services
                 // Use registry operations like PowerShell does
                 if (logLevel.HasValue)
                 {
-                    RegistryHelper.SetDWORDValue(_computerName, "HKEY_LOCAL_MACHINE", 
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogLevel", (uint)logLevel.Value);
+                    RegistryHelper.SetValue(Target, "HKEY_LOCAL_MACHINE",
+                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogLevel", logLevel.Value, "DWORD", force: true);
                     anyChanges = true;
                 }
 
                 if (logMaxSize.HasValue)
                 {
-                    RegistryHelper.SetDWORDValue(_computerName, "HKEY_LOCAL_MACHINE", 
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogMaxSize", (uint)logMaxSize.Value);
+                    RegistryHelper.SetValue(Target, "HKEY_LOCAL_MACHINE",
+                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogMaxSize", logMaxSize.Value, "DWORD", force: true);
                     anyChanges = true;
                 }
 
                 if (logMaxHistory.HasValue)
                 {
-                    RegistryHelper.SetDWORDValue(_computerName, "HKEY_LOCAL_MACHINE", 
-                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogMaxHistory", (uint)logMaxHistory.Value);
+                    RegistryHelper.SetValue(Target, "HKEY_LOCAL_MACHINE",
+                        "SOFTWARE\\Microsoft\\CCM\\Logging\\@Global", "LogMaxHistory", logMaxHistory.Value, "DWORD", force: true);
                     anyChanges = true;
                 }
 

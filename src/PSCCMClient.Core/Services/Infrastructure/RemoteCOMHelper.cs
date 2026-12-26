@@ -1,297 +1,211 @@
 using System;
+using System.ComponentModel;
+using System.Globalization;
 using System.IO;
-using System.Management;
-using System.Security;
-using System.Threading;
+using System.IO.Pipes;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 namespace PSCCMClient.Core.Services.Infrastructure
 {
     /// <summary>
-    /// Helper class for executing COM methods on remote machines via PowerShell
+    /// Calls a COM method on a remote computer the way Invoke-CCMCommand does: Win32_Process.Create starts
+    /// PowerShell on the target, which returns the result through a named pipe.
+    /// The target waits for the pipe connection before it calls the method, so if the pipe cannot be
+    /// reached the method is not called. Only the connecting account may open the pipe.
     /// </summary>
     public static class RemoteCOMHelper
     {
+        /// <summary>Same default as Invoke-CCMCommand</summary>
+        internal const int DefaultTimeoutMilliseconds = 120000;
+
         /// <summary>
-        /// Executes a COM method on a remote machine using Win32_Process and captures output via temp file
+        /// Calls a COM method on a remote computer
         /// </summary>
-        /// <param name="computerName">Target computer name</param>
-        /// <param name="progId">COM object ProgID (e.g., "Microsoft.SMS.Client")</param>
-        /// <param name="methodName">Method name to invoke</param>
-        /// <param name="parameters">Method parameters</param>
-        /// <param name="username">Optional username for authentication</param>
-        /// <param name="password">Optional password for authentication</param>
-        /// <param name="domain">Optional domain for authentication</param>
-        /// <returns>Method result or null</returns>
-        public static object? InvokeMethod(string computerName, string progId, string methodName, object[]? parameters = null, string? username = null, SecureString? password = null, string? domain = null)
+        /// <param name="target">Remote computer</param>
+        /// <param name="progId">COM ProgID, such as "Microsoft.SMS.Client"</param>
+        /// <param name="methodName">Method to call</param>
+        /// <param name="parameters">Method parameters: strings, booleans, numbers or null</param>
+        /// <param name="timeoutMilliseconds">Limit for the connection, and again for the result</param>
+        /// <returns>The method's result, null if it returned nothing</returns>
+        /// <exception cref="InvalidOperationException">The call could not be made, or the method failed</exception>
+        /// <exception cref="TimeoutException">The target did not connect or answer in time</exception>
+        public static object? InvokeMethod(CCMTarget target, string progId, string methodName, object?[]? parameters = null,
+            int timeoutMilliseconds = DefaultTimeoutMilliseconds)
         {
-            try
-            {
-                // Generate unique identifier for this execution
-                var executionId = Guid.NewGuid().ToString("N");
-                var resultFile = $@"C:\Windows\Temp\CCMResult_{executionId}.txt";
-                
-                // Build PowerShell command for COM method invocation
-                var comCommand = BuildCOMInvocationCommand(progId, methodName, parameters, resultFile);
-
-                // Execute PowerShell command remotely via Win32_Process
-                var processId = ExecuteRemotePowerShell(computerName, comCommand, username, password, domain);
-                
-                if (processId == null)
-                {
-                    return null;
-                }
-
-                // Wait for process completion and get result
-                var result = WaitForProcessAndGetResult(computerName, processId.Value, resultFile, username, password, domain);
-
-                return ParseResult(result);
-            }
-            catch
-            {
-                return null;
-            }
+            var pipeName = Guid.NewGuid().ToString();
+            StartPowerShell(target, BuildScript(pipeName, progId, methodName, parameters, timeoutMilliseconds));
+            return ParseResponse(ReadResponse(target, pipeName, timeoutMilliseconds));
         }
 
         /// <summary>
-        /// Executes a COM method remotely and returns the result as a string
+        /// Builds the script that runs on the target. It must run on Windows PowerShell 5.1.
+        /// The branch without pipe security only serves the tests on other platforms.
         /// </summary>
-        public static string InvokeMethodString(string computerName, string progId, string methodName, object[]? parameters = null, string? username = null, SecureString? password = null, string? domain = null)
+        internal static string BuildScript(string pipeName, string progId, string methodName, object?[]? parameters, int timeoutMilliseconds)
         {
-            try
+            if (!Regex.IsMatch(progId, @"\A[A-Za-z0-9_.]+\z"))
             {
-                var result = InvokeMethod(computerName, progId, methodName, parameters, username, password, domain);
-                return result?.ToString() ?? "";
+                throw new ArgumentException($"Invalid ProgID '{progId}'.", nameof(progId));
             }
-            catch
+            if (!Regex.IsMatch(methodName, @"\A[A-Za-z_][A-Za-z0-9_]*\z"))
             {
-                return "";
+                throw new ArgumentException($"Invalid method name '{methodName}'.", nameof(methodName));
             }
-        }
 
-        /// <summary>
-        /// Executes a COM method remotely and returns the result as a boolean
-        /// </summary>
-        public static bool InvokeMethodBool(string computerName, string progId, string methodName, object[]? parameters = null, string? username = null, SecureString? password = null, string? domain = null)
-        {
-            try
-            {
-                var result = InvokeMethod(computerName, progId, methodName, parameters, username, password, domain);
-                return Convert.ToBoolean(result ?? false);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// Builds the PowerShell command for COM method invocation
-        /// </summary>
-        private static string BuildCOMInvocationCommand(string progId, string methodName, object[]? parameters, string resultFile)
-        {
-            var paramString = "";
-            if (parameters != null && parameters.Length > 0)
-            {
-                var paramValues = new string[parameters.Length];
-                for (int i = 0; i < parameters.Length; i++)
-                {
-                    paramValues[i] = FormatParameter(parameters[i]);
-                }
-                paramString = string.Join(", ", paramValues);
-            }
+            var arguments = string.Join(", ", (parameters ?? Array.Empty<object?>()).Select(FormatParameter));
 
             return $@"
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSEdition -eq 'Desktop') {{
+    $security = [System.IO.Pipes.PipeSecurity]::new()
+    $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $security.AddAccessRule([System.IO.Pipes.PipeAccessRule]::new($user, 'FullControl', 'Allow'))
+    $pipe = [System.IO.Pipes.NamedPipeServerStream]::new('{pipeName}', 'Out', 1, 'Byte', 'Asynchronous', 0, 0, $security)
+}}
+else {{ $pipe = [System.IO.Pipes.NamedPipeServerStream]::new('{pipeName}', 'Out', 1, 'Byte', 'Asynchronous') }}
+$wait = $pipe.BeginWaitForConnection($null, $null)
+if (-not $wait.AsyncWaitHandle.WaitOne({timeoutMilliseconds})) {{ $pipe.Dispose(); exit 1 }}
+$pipe.EndWaitForConnection($wait)
 try {{
-    $comObject = New-Object -ComObject '{progId}'
-    $result = $comObject.{methodName}({paramString})
-    $result | Out-File -FilePath '{resultFile}' -Encoding UTF8 -Force
-    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($comObject) | Out-Null
-}} catch {{
-    'ERROR: ' + $_.Exception.Message | Out-File -FilePath '{resultFile}' -Encoding UTF8 -Force
-}}";
+    $com = New-Object -ComObject '{progId}'
+    $value = $com.{methodName}({arguments})
+    if ($null -eq $value -or $value -is [System.DBNull]) {{ $kind = 'Null'; $text = '' }}
+    else {{ $kind = $value.GetType().Name; $text = [Convert]::ToString($value, [cultureinfo]::InvariantCulture) }}
+}}
+catch {{ $kind = 'Error'; $text = $_.Exception.GetBaseException().Message }}
+$writer = [System.IO.StreamWriter]::new($pipe)
+$writer.WriteLine($kind + ':' + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($text)))
+$writer.Dispose()
+$pipe.Dispose()
+";
         }
 
         /// <summary>
-        /// Formats a parameter for PowerShell command line
+        /// Decodes the single line that the script sends back
         /// </summary>
-        private static string FormatParameter(object parameter)
+        internal static object? ParseResponse(string? response)
         {
-            return parameter switch
+            var separator = response?.IndexOf(':') ?? -1;
+            if (separator < 0)
             {
-                string str => $"'{str.Replace("'", "''")}'",
-                bool b => b ? "$true" : "$false",
-                null => "$null",
-                _ => parameter.ToString() ?? "$null"
+                throw new InvalidOperationException("The remote computer closed the connection without returning a result.");
+            }
+
+            var kind = response!.Substring(0, separator);
+            var text = Encoding.UTF8.GetString(Convert.FromBase64String(response.Substring(separator + 1)));
+            return kind switch
+            {
+                "Null" => null,
+                "Error" => throw new InvalidOperationException(text),
+                "Boolean" => bool.Parse(text),
+                "Int16" => int.Parse(text, CultureInfo.InvariantCulture),
+                "Int32" => int.Parse(text, CultureInfo.InvariantCulture),
+                "UInt32" => uint.Parse(text, CultureInfo.InvariantCulture),
+                "Int64" => long.Parse(text, CultureInfo.InvariantCulture),
+                _ => text
             };
         }
 
         /// <summary>
-        /// Executes PowerShell command remotely using Win32_Process and returns process ID
+        /// Connects to the pipe on the target and reads the response line
         /// </summary>
-        private static uint? ExecuteRemotePowerShell(string computerName, string command, string? username, SecureString? password, string? domain)
+        internal static string? ReadResponse(CCMTarget target, string pipeName, int timeoutMilliseconds)
         {
+            using var pipe = new NamedPipeClientStream(target.IsLocal ? "." : target.ComputerName, pipeName, PipeDirection.In, PipeOptions.Asynchronous);
             try
             {
-                var namespacePath = WMIHelper.GetNamespacePath(computerName, "root\\cimv2");
-                
-                // Create encoded command
-                var encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
-                var processCommand = $"powershell.exe -EncodedCommand {encodedCommand}";
-
-                // Get Win32_Process class and method parameters
-                var scope = WMIHelper.CreateManagementScope(namespacePath, username, password, domain);
-                using var processClass = new ManagementClass(scope, new ManagementPath("Win32_Process"), null);
-                using var inParams = processClass.GetMethodParameters("Create");
-                
-                inParams["CommandLine"] = processCommand;
-                
-                using var outParams = processClass.InvokeMethod("Create", inParams, null);
-                var returnValue = Convert.ToInt32(outParams?["ReturnValue"] ?? -1);
-                
-                if (returnValue == 0)
-                {
-                    return Convert.ToUInt32(outParams?["ProcessId"] ?? 0);
-                }
-                
-                return null;
+                RunAs(target, () => pipe.Connect(timeoutMilliseconds));
             }
-            catch
+            catch (Exception ex) when (ex is TimeoutException || ex is IOException || ex is UnauthorizedAccessException)
             {
-                return null;
+                throw new InvalidOperationException(
+                    $"Could not open the result pipe on {target.ComputerName}, so the method was not called: {ex.Message}", ex);
+            }
+
+            using var reader = new StreamReader(pipe);
+            var line = reader.ReadLineAsync();
+            if (!line.Wait(timeoutMilliseconds))
+            {
+                throw new TimeoutException($"{target.ComputerName} did not return a result in time. The method may have run.");
+            }
+
+            return line.Result;
+        }
+
+        private static string FormatParameter(object? parameter)
+        {
+            return parameter switch
+            {
+                null => "$null",
+                // PowerShell also ends a single-quoted string at these typographic quotes
+                string text => "'" + Regex.Replace(text, "['\u2018\u2019\u201A\u201B]", "$0$0") + "'",
+                bool flag => flag ? "$true" : "$false",
+                int number => number.ToString(CultureInfo.InvariantCulture),
+                uint number => number.ToString(CultureInfo.InvariantCulture),
+                long number => number.ToString(CultureInfo.InvariantCulture),
+                _ => throw new ArgumentException($"Parameters of type {parameter.GetType().Name} are not supported.", nameof(parameter))
+            };
+        }
+
+        private static void StartPowerShell(CCMTarget target, string script)
+        {
+            var path = WMIHelper.GetNamespacePath(target.ComputerName, "root\\cimv2");
+            using var parameters = WMIHelper.GetClassMethodParameters(path, "Win32_Process", "Create", target.Username, target.Password, target.Domain);
+            parameters["CommandLine"] = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+                + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+
+            using var result = WMIHelper.InvokeClassMethod(path, "Win32_Process", "Create", parameters, target.Username, target.Password, target.Domain);
+            if (!WMIHelper.IsMethodCallSuccessful(result))
+            {
+                throw new InvalidOperationException($"Could not start PowerShell on {target.ComputerName}: Win32_Process.Create returned {result?["ReturnValue"] ?? "nothing"}.");
             }
         }
 
         /// <summary>
-        /// Waits for process completion and retrieves the result from temp file
+        /// Runs an action with the target's credentials for network access. The WMI credentials do not
+        /// carry over to the pipe, which is opened over SMB as the current identity.
         /// </summary>
-        private static string WaitForProcessAndGetResult(string computerName, uint processId, string resultFile, string? username, SecureString? password, string? domain)
+        private static void RunAs(CCMTarget target, Action action)
         {
+            if (target.IsLocal || string.IsNullOrEmpty(target.Username))
+            {
+                action();
+                return;
+            }
+
+            var (user, domain) = CCMTarget.SplitUsername(target.Username!, target.Domain);
+            var password = target.Password == null ? IntPtr.Zero : Marshal.SecureStringToGlobalAllocUnicode(target.Password);
             try
             {
-                var namespacePath = WMIHelper.GetNamespacePath(computerName, "root\\cimv2");
-                var scope = WMIHelper.CreateManagementScope(namespacePath, username, password, domain);
-
-                // Wait for process to complete (max 30 seconds)
-                for (int i = 0; i < 30; i++)
+                if (!LogonUser(user, domain, password, LogonNewCredentials, ProviderWinNT50, out var token))
                 {
-                    Thread.Sleep(1000);
-                    
-                    var query = $"SELECT * FROM Win32_Process WHERE ProcessId = {processId}";
-                    using var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(query));
-                    using var processes = searcher.Get();
-                    
-                    if (processes.Count == 0)
-                    {
-                        // Process has completed, try to read result file
-                        break;
-                    }
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
                 }
-
-                // Read result file using WMI
-                var result = ReadRemoteFileViaWMI(computerName, resultFile, username, password, domain);
-                
-                // Clean up temp file
-                DeleteRemoteFileViaWMI(computerName, resultFile, username, password, domain);
-                
-                return result;
-            }
-            catch
-            {
-                return "";
-            }
-        }
-
-        /// <summary>
-        /// Reads a remote file content using WMI and PowerShell
-        /// </summary>
-        private static string ReadRemoteFileViaWMI(string computerName, string filePath, string? username, SecureString? password, string? domain)
-        {
-            try
-            {
-                var namespacePath = WMIHelper.GetNamespacePath(computerName, "root\\cimv2");
-                var scope = WMIHelper.CreateManagementScope(namespacePath, username, password, domain);
-
-                // Use PowerShell to read the file content
-                var readCommand = $"if (Test-Path '{filePath}') {{ Get-Content -Path '{filePath}' -Raw }}";
-                var encodedReadCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(readCommand));
-                var processCommand = $"powershell.exe -EncodedCommand {encodedReadCommand}";
-
-                using var processClass = new ManagementClass(scope, new ManagementPath("Win32_Process"), null);
-                using var inParams = processClass.GetMethodParameters("Create");
-                
-                inParams["CommandLine"] = processCommand;
-                
-                using var outParams = processClass.InvokeMethod("Create", inParams, null);
-                var returnValue = Convert.ToInt32(outParams?["ReturnValue"] ?? -1);
-                
-                if (returnValue == 0)
+                using (token)
                 {
-                    // Wait a moment for the read operation
-                    Thread.Sleep(2000);
-                }
-
-                // This is still a simplified approach - in a full production system,
-                // you would need to implement proper process output capturing via WMI
-                // For now, we attempt to read the file but acknowledge this limitation
-                return "";
-            }
-            catch
-            {
-                return "";
-            }
-        }
-
-        /// <summary>
-        /// Deletes a remote file using WMI
-        /// </summary>
-        private static void DeleteRemoteFileViaWMI(string computerName, string filePath, string? username, SecureString? password, string? domain)
-        {
-            try
-            {
-                var namespacePath = WMIHelper.GetNamespacePath(computerName, "root\\cimv2");
-                var scope = WMIHelper.CreateManagementScope(namespacePath, username, password, domain);
-                var query = $"SELECT * FROM CIM_DataFile WHERE Name='{filePath.Replace("\\", "\\\\")}'";
-                
-                using var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(query));
-                using var results = searcher.Get();
-
-                foreach (ManagementObject file in results)
-                {
-                    file.Delete();
-                    break;
+                    WindowsIdentity.RunImpersonated(token, action);
                 }
             }
-            catch
+            finally
             {
-                // Ignore cleanup errors
+                if (password != IntPtr.Zero)
+                {
+                    Marshal.ZeroFreeGlobalAllocUnicode(password);
+                }
             }
         }
 
-        /// <summary>
-        /// Parses the result string into appropriate type
-        /// </summary>
-        private static object? ParseResult(string result)
-        {
-            if (string.IsNullOrWhiteSpace(result))
-                return null;
+        // Local identity unchanged, supplied credentials for outbound connections (runas /netonly)
+        private const int LogonNewCredentials = 9;
+        private const int ProviderWinNT50 = 3;
 
-            var trimmed = result.Trim();
-            
-            // Check for errors
-            if (trimmed.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase))
-                return null;
-            
-            // Try to parse as boolean
-            if (bool.TryParse(trimmed, out bool boolResult))
-                return boolResult;
-            
-            // Try to parse as int
-            if (int.TryParse(trimmed, out int intResult))
-                return intResult;
-            
-            // Return as string
-            return trimmed;
-        }
+        [DllImport("advapi32.dll", EntryPoint = "LogonUserW", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool LogonUser(string username, string? domain, IntPtr password, int logonType, int provider, out SafeAccessTokenHandle token);
     }
 }

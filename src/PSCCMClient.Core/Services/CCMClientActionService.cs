@@ -60,7 +60,7 @@ namespace PSCCMClient.Core.Services
 
                 // Use base class helper methods for WMI class method invocation
                 var namespacePath = GetNamespacePath("root\\ccm");
-                var inParams = WMIHelper.GetClassMethodParameters(namespacePath, "sms_client", "TriggerSchedule");
+                var inParams = GetWMIClassMethodParameters(namespacePath, "sms_client", "TriggerSchedule");
                 inParams["sScheduleID"] = scheduleId;
                 
                 var outParams = InvokeWMIClassMethod(namespacePath, "sms_client", "TriggerSchedule", inParams);
@@ -136,7 +136,7 @@ namespace PSCCMClient.Core.Services
             {
                 // Use base class helper methods for WMI class method invocation
                 var namespacePath = GetNamespacePath("root\\ccm");
-                var inParams = WMIHelper.GetClassMethodParameters(namespacePath, "sms_client", "TriggerSchedule");
+                var inParams = GetWMIClassMethodParameters(namespacePath, "sms_client", "TriggerSchedule");
                 inParams["sScheduleID"] = scheduleId;
                 
                 var outParams = InvokeWMIClassMethod(namespacePath, "sms_client", "TriggerSchedule", inParams);
@@ -180,12 +180,12 @@ namespace PSCCMClient.Core.Services
                 {
                     "purge" => 1,
                     "forcefull" => 0,
-                    _ => 1
+                    _ => throw new ArgumentException($"Unknown reset type '{resetType}'. Use Purge or ForceFull.", nameof(resetType))
                 };
 
                 // Use base class helper methods for WMI class method invocation
                 var namespacePath = GetNamespacePath("root\\ccm");
-                var inParams = WMIHelper.GetClassMethodParameters(namespacePath, "sms_client", "ResetPolicy");
+                var inParams = GetWMIClassMethodParameters(namespacePath, "sms_client", "ResetPolicy");
                 inParams["uFlags"] = uFlags;
                 
                 var outParams = InvokeWMIClassMethod(namespacePath, "sms_client", "ResetPolicy", inParams);
@@ -227,20 +227,14 @@ namespace PSCCMClient.Core.Services
 
         private void DeleteHardwareInventoryHistory()
         {
-            try
-            {
-                var namespacePath = GetNamespacePath("root\\ccm\\invagt");
-                using var results = QueryWMIObjects(namespacePath, 
-                    "SELECT * FROM InventoryActionStatus WHERE InventoryActionID = '{00000000-0000-0000-0000-000000000001}'");
+            // If this fails the inventory would silently be a delta, so let it throw
+            var namespacePath = GetNamespacePath("root\\ccm\\invagt");
+            using var results = QueryWMIObjects(namespacePath,
+                "SELECT * FROM InventoryActionStatus WHERE InventoryActionID = '{00000000-0000-0000-0000-000000000001}'");
 
-                foreach (ManagementObject obj in results)
-                {
-                    obj.Delete();
-                }
-            }
-            catch
+            foreach (ManagementObject obj in results)
             {
-                // Ignore errors when deleting hardware inventory history
+                obj.Delete();
             }
         }
     }

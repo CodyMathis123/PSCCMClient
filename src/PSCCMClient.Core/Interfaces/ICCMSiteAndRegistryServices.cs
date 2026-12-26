@@ -35,9 +35,10 @@ namespace PSCCMClient.Core.Interfaces
         /// <param name="subKey">Registry subkey</param>
         /// <param name="valueName">Value name</param>
         /// <param name="value">Value to set</param>
-        /// <param name="valueType">Value type</param>
-        /// <returns>True if successful</returns>
-        Task<bool> SetRegistryPropertyAsync(string hive, string subKey, string valueName, object value, string valueType = "String");
+        /// <param name="valueType">String, ExpandedString, Binary, DWORD, MultiString or QWORD</param>
+        /// <param name="force">Create the value if it does not exist</param>
+        /// <returns>True if written, false if the value does not exist and force is false</returns>
+        Task<bool> SetRegistryPropertyAsync(string hive, string subKey, string valueName, object value, string valueType = "String", bool force = false);
 
         /// <summary>
         /// Sets a registry property (synchronous)
@@ -46,9 +47,10 @@ namespace PSCCMClient.Core.Interfaces
         /// <param name="subKey">Registry subkey</param>
         /// <param name="valueName">Value name</param>
         /// <param name="value">Value to set</param>
-        /// <param name="valueType">Value type</param>
-        /// <returns>True if successful</returns>
-        bool SetRegistryProperty(string hive, string subKey, string valueName, object value, string valueType = "String");
+        /// <param name="valueType">String, ExpandedString, Binary, DWORD, MultiString or QWORD</param>
+        /// <param name="force">Create the value if it does not exist</param>
+        /// <returns>True if written, false if the value does not exist and force is false</returns>
+        bool SetRegistryProperty(string hive, string subKey, string valueName, object value, string valueType = "String", bool force = false);
 
         /// <summary>
         /// Gets provisioning mode (asynchronous)

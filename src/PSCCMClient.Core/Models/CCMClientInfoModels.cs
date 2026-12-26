@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 namespace PSCCMClient.Core.Models
 {
@@ -130,6 +131,11 @@ namespace PSCCMClient.Core.Models
         /// Is client always on internet
         /// </summary>
         public bool IsClientAlwaysOnInternet { get; set; }
+
+        /// <summary>
+        /// The parts that could not be read, with the reason. Their properties hold default values.
+        /// </summary>
+        public Dictionary<string, string> Errors { get; } = new Dictionary<string, string>();
     }
 
     /// <summary>

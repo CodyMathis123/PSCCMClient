@@ -241,7 +241,7 @@ namespace PSCCMClient.Core.Services
                 {
                     var inParams = obj.GetMethodParameters("Install");
                     var outParams = obj.InvokeMethod("Install", inParams, null);
-                    return Convert.ToInt32(outParams["ReturnValue"]) == 0;
+                    return WMIHelper.IsMethodCallSuccessful(outParams);
                 }
             }
             catch (Exception ex)

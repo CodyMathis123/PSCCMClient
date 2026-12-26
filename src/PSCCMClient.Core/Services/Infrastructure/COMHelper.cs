@@ -16,7 +16,7 @@ namespace PSCCMClient.Core.Services.Infrastructure
         /// <param name="parameters">Method parameters</param>
         /// <returns>Method result or null</returns>
         /// <exception cref="InvalidOperationException">Thrown when COM object cannot be created</exception>
-        public static object? InvokeMethod(string progId, string methodName, params object[] parameters)
+        public static object? InvokeMethod(string progId, string methodName, params object?[] parameters)
         {
             try
             {
@@ -53,67 +53,9 @@ namespace PSCCMClient.Core.Services.Infrastructure
             }
             catch (Exception ex)
             {
+                // Reflection hides the COM error in a TargetInvocationException
+                ex = (ex as TargetInvocationException)?.InnerException ?? ex;
                 throw new InvalidOperationException($"Failed to invoke COM method '{methodName}' on '{progId}': {ex.Message}", ex);
-            }
-        }
-
-        /// <summary>
-        /// Safely invokes a COM object method and returns true if successful
-        /// </summary>
-        /// <param name="progId">COM object ProgID</param>
-        /// <param name="methodName">Method name to invoke</param>
-        /// <param name="parameters">Method parameters</param>
-        /// <returns>True if method was invoked successfully</returns>
-        public static bool TryInvokeMethod(string progId, string methodName, params object[] parameters)
-        {
-            try
-            {
-                InvokeMethod(progId, methodName, parameters);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// Safely invokes a COM object method and returns the result as a string
-        /// </summary>
-        /// <param name="progId">COM object ProgID</param>
-        /// <param name="methodName">Method name to invoke</param>
-        /// <param name="parameters">Method parameters</param>
-        /// <returns>Method result as string or empty string if failed</returns>
-        public static string InvokeMethodString(string progId, string methodName, params object[] parameters)
-        {
-            try
-            {
-                var result = InvokeMethod(progId, methodName, parameters);
-                return result?.ToString() ?? "";
-            }
-            catch
-            {
-                return "";
-            }
-        }
-
-        /// <summary>
-        /// Safely invokes a COM object method and returns the result as a boolean
-        /// </summary>
-        /// <param name="progId">COM object ProgID</param>
-        /// <param name="methodName">Method name to invoke</param>
-        /// <param name="parameters">Method parameters</param>
-        /// <returns>Method result as boolean or false if failed</returns>
-        public static bool InvokeMethodBool(string progId, string methodName, params object[] parameters)
-        {
-            try
-            {
-                var result = InvokeMethod(progId, methodName, parameters);
-                return Convert.ToBoolean(result ?? false);
-            }
-            catch
-            {
-                return false;
             }
         }
 
@@ -124,15 +66,7 @@ namespace PSCCMClient.Core.Services.Infrastructure
         /// <returns>True if COM object is available</returns>
         public static bool IsAvailable(string progId)
         {
-            try
-            {
-                var comType = Type.GetTypeFromProgID(progId);
-                return comType != null;
-            }
-            catch
-            {
-                return false;
-            }
+            return Type.GetTypeFromProgID(progId) != null;
         }
 
         /// <summary>
