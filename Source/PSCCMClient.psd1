@@ -12,7 +12,7 @@
     RootModule        = 'PSCCMClient.psm1'
 
     # Version number of this module.
-    ModuleVersion     = '0.3.1'
+    ModuleVersion     = '0.3.2'
 
     # Supported PSEditions
     # CompatiblePSEditions = @()
@@ -27,7 +27,7 @@
     CompanyName       = 'PSCCMClient'
 
     # Copyright statement for this module
-    Copyright         = '(c) 2020 Cody Mathis. All rights reserved.'
+    Copyright         = '(c) 2021 Cody Mathis. All rights reserved.'
 
     # Description of the functionality provided by this module
     Description       = 'Module focused on interacting with and managing the MEMCM Client'
@@ -98,7 +98,7 @@
             Tags         = @('SCCM', 'MEMCM', 'MECM','CIM', 'ConfigMgr', 'PowerShell', 'SystemCenter')
 
             # A URL to the license for this module.
-             LicenseUri = 'https://github.com/CodyMathis123/PSCCMClient/blob/Release/LICENSE'
+            LicenseUri = 'https://github.com/CodyMathis123/PSCCMClient/blob/Release/LICENSE'
 
             # A URL to the main website for this project.
             ProjectUri   = 'https://github.com/CodyMathis123/PSCCMClient'
@@ -108,6 +108,16 @@
 
             # ReleaseNotes of this module
             ReleaseNotes = @'
+v0.3.2
+* Update Invoke-CimPowerShell to directly use 'powershell.exe -EncodedCommand' and also stop using New-Object
+* Improved the Timestamp property of the ConvertToCMLogLine method on the CMLogEntry class (Credit to @SysBehr)
+* Add the 'Repair' method to the Invoke-CCMApplication function
+* Allow value from pipeline for Write-CCMLogEntry regardless of the property name
+* Change the Severity parameter of Write-CCMLogEntry to use the Severity enum
+* Update the CMLogEntry class to override the ToString method.
+* Update ConvertFrom-CCMLogFile to account for timestamp that do not include an offset, defaulting to +000 if not able to be parsed
+* Remove the casts of Get-CimInstance output to [CimInstance[]] to allow the module to be used on non-Windows platforms that don't have [CimInstance]. Tested on macOS and Windows, but Linux should work too. (Credit to @theaquamarine)
+* Fix using Invoke-CCMSoftwareUpdate using a PSSession. PSSessions have to be used from non-Windows platforms, so this contributed to the above. (Credit to @theaquamarine)
 v0.3.1
 * Get-CCMSoftwareUpdate function now accounts for new AV Def names for the 'IncludeDefs' switch parameter
 * Write-CCMLogEntry now also accepts the string names of the severity levels
